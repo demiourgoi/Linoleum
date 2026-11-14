@@ -1,8 +1,8 @@
-name: "everytime the user mentions Tom Bombadil, lotrbot eventually gets angry"
-program: "maude/lotrbot_bombadil_liveness.maude"
-module: "BOMBADIL-LIVENESS-PROPS"
-monitor-oid: 'mon("liveness")'
-initial-soup: 'initConfig(mon("liveness"))'
+name: "everytime the user mentions Tom Bombadil, lotrbot eventually gets angry in a bounded time"
+program: "maude/lotrbot_bombadil_bounded_response.maude"
+module: "BOMBADIL-BOUNDED-RESPONSE-PROPS"
+monitor-oid: 'mon("bounded-response")'
+initial-soup: 'initConfig(mon("bounded-response"))'
 property: "bombadilSafeSatisfied"
 key-by:
     type: "by-string-span-attribute"

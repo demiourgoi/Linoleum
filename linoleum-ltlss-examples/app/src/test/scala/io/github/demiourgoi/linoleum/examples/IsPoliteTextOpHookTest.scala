@@ -51,7 +51,7 @@ class IsPoliteTextOpHookTest extends Specification {
           MaudeModules.jsonModule must not beNull
 
           val module = MaudeModules.loadModule(
-            "maude/lotrbot_bombadil_liveness.maude",
+            "maude/lotrbot_bombadil_bounded_response.maude",
             "BOMBADIL-HOOKS"
           )
           module must not beNull
@@ -80,8 +80,8 @@ class IsPoliteTextOpHookTest extends Specification {
           MaudeModules.jsonModule must not beNull
 
           val module = MaudeModules.loadModule(
-            "maude/lotrbot_bombadil_liveness.maude",
-            "BOMBADIL-LIVENESS"
+            "maude/lotrbot_bombadil_bounded_response.maude",
+            "BOMBADIL-BOUNDED-RESPONSE"
           )
           module must not beNull
 
@@ -114,8 +114,8 @@ class IsPoliteTextOpHookTest extends Specification {
           MaudeModules.jsonModule must not beNull
 
           val module = MaudeModules.loadModule(
-            "maude/lotrbot_bombadil_liveness.maude",
-            "BOMBADIL-LIVENESS"
+            "maude/lotrbot_bombadil_bounded_response.maude",
+            "BOMBADIL-BOUNDED-RESPONSE"
           )
           module must not beNull
 
@@ -132,12 +132,12 @@ class IsPoliteTextOpHookTest extends Specification {
           is consistent with `isPoliteText` being partial
 
           Maude> red botMessage(< mon("foo") : Monitor | none >) .
-          reduce in BOMBADIL-LIVENESS-PROPS : botMessage(< mon("foo") : Monitor | none >) .
+          reduce in BOMBADIL-BOUNDED-RESPONSE-PROPS : botMessage(< mon("foo") : Monitor | none >) .
           rewrites: 2 in 0ms cpu (0ms real) (~ rewrites/second)
           result [Access]: botMessage(< mon("foo") : Monitor | none >)
 
           Maude> red isPoliteText(botMessage(< mon("foo") : Monitor | none >)) .
-          reduce in BOMBADIL-LIVENESS-PROPS : isPoliteText(botMessage(< mon("foo") : Monitor | none >)) .
+          reduce in BOMBADIL-BOUNDED-RESPONSE-PROPS : isPoliteText(botMessage(< mon("foo") : Monitor | none >)) .
           rewrites: 2 in 0ms cpu (0ms real) (~ rewrites/second)
           result [Bool]: isPoliteText(botMessage(< mon("foo") : Monitor | none >))
            */
@@ -156,8 +156,8 @@ class IsPoliteTextOpHookTest extends Specification {
           MaudeModules.jsonModule must not beNull
 
           val module = MaudeModules.loadModule(
-            "maude/lotrbot_bombadil_liveness.maude",
-            "BOMBADIL-LIVENESS"
+            "maude/lotrbot_bombadil_bounded_response.maude",
+            "BOMBADIL-BOUNDED-RESPONSE"
           )
           module must not beNull
 
@@ -195,8 +195,8 @@ class IsPoliteTextOpHookTest extends Specification {
           MaudeModules.jsonModule must not beNull
 
           val module = MaudeModules.loadModule(
-            "maude/lotrbot_bombadil_liveness.maude",
-            "BOMBADIL-LIVENESS"
+            "maude/lotrbot_bombadil_bounded_response.maude",
+            "BOMBADIL-BOUNDED-RESPONSE"
           )
           module must not beNull
 
@@ -227,8 +227,8 @@ class IsPoliteTextOpHookTest extends Specification {
           MaudeModules.jsonModule must not beNull
 
           val module = MaudeModules.loadModule(
-            "maude/lotrbot_bombadil_liveness.maude",
-            "BOMBADIL-LIVENESS"
+            "maude/lotrbot_bombadil_bounded_response.maude",
+            "BOMBADIL-BOUNDED-RESPONSE"
           )
           module must not beNull
 

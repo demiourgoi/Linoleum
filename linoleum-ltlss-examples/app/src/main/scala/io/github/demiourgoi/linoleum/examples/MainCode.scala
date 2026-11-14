@@ -70,22 +70,22 @@ package object maudeLotrImageGenSafetyMonitor {
   }
 }
 
-package object maudeLotrBombadilLivenessMonitor {
+package object maudeLotrBombadilBoundedResponseMonitor {
   import io.github.demiourgoi.linoleum.maude._
   import maudeLotrCommon._
   import Main.localCfg
 
   val log = LoggerFactory.getLogger(
-    "io.github.demiourgoi.linoleum.examples.maudeLotrBombadilLivenessMonitor"
+    "io.github.demiourgoi.linoleum.examples.maudeLotrBombadilBoundedResponseMonitor"
   )
 
-  val monOid = s"""mon("liveness")"""
+  val monOid = s"""mon("bounded-response")"""
   val monitor =
     MaudeMonitor(
       name =
-        "everytime the user mentions Tom Bombadil, lotrbot eventually gets angry",
-      program = "maude/lotrbot_bombadil_liveness.maude",
-      module = "BOMBADIL-LIVENESS-PROPS",
+        "everytime the user mentions Tom Bombadil, lotrbot eventually gets angry in a bounded time",
+      program = "maude/lotrbot_bombadil_bounded_response.maude",
+      module = "BOMBADIL-BOUNDED-RESPONSE-PROPS",
       monitorOid = monOid,
       initialSoup = s"""initConfig($monOid)""",
       property = "bombadilSafeSatisfied",
@@ -107,9 +107,9 @@ package object maudeLotrBombadilLivenessMonitor {
     )
 
   def run(): Unit = {
-    log.warn("Running maudeLotrBombadilLivenessMonitor example")
+    log.warn("Running maudeLotrBombadilBoundedResponseMonitor example")
     Linoleum.execute(
-      localCfg.copy(jobName = "maudeLotrBombadilLivenessMonitor"),
+      localCfg.copy(jobName = "maudeLotrBombadilBoundedResponseMonitor"),
       monitor
     )
     log.warn("Ending program")
@@ -126,7 +126,7 @@ object Main {
 
   object ExampleId extends Enumeration {
     type ExampleId = Value
-    val MaudeLotrImageGenSafety, MaudeLotrBombadilLiveness = Value
+    val MaudeLotrImageGenSafety, MaudeLotrBombadilBoundedResponse = Value
   }
 
   private def parseExampleId(args: Array[String]): Option[ExampleId.Value] = {
@@ -145,8 +145,8 @@ object Main {
       case None => log.error("Unknown example program name")
       case Some(ExampleId.MaudeLotrImageGenSafety) =>
         maudeLotrImageGenSafetyMonitor.run()
-      case Some(ExampleId.MaudeLotrBombadilLiveness) =>
-        maudeLotrBombadilLivenessMonitor.run()
+      case Some(ExampleId.MaudeLotrBombadilBoundedResponse) =>
+        maudeLotrBombadilBoundedResponseMonitor.run()
       case _ => throw new NotImplementedError("WIP")
     }
   }

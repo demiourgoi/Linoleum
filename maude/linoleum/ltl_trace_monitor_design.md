@@ -186,7 +186,7 @@ the natural next step (see alternatives).
 ## Timed variant: bounded eventually
 
 The hand-written Linoleum monitors express an obligation with a timeout — e.g.
-`lotrbot_bombadil_liveness.maude` says "always, when the user mentions Tom
+`lotrbot_bombadil_bounded_response.maude` says "always, when the user mentions Tom
 Bombadil then the bot rages within N turns", where a turn is the end of a trace.
 The timestamp-based counterpart is implemented in
 `ltl_timed_trace_monitor.maude`, which adds a bounded eventually

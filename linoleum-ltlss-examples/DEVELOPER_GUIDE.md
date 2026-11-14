@@ -81,5 +81,5 @@ For this simple 2 turns conversation, Strands SDK emits 3 traces, all with the s
 
 Note on insult agent "gen_ai.agent.name" is  "Strands Agents" because I did not set it, and there is an attribute `"key": "system_prompt"` but that only on the root sapn 
 
-See more on commments at ../linoleum-ltlss-examples/app/src/main/resources/maude/lotrbot_bombadil_liveness.maude
+See more on commments at ../linoleum-ltlss-examples/app/src/main/resources/maude/lotrbot_bombadil_bounded_response.maude
 

@@ -19,9 +19,9 @@ import Stubs._
 import Skips._
 import net.bytebuddy.dynamic.loading.PackageDefinitionStrategy.Definition.Undefined
 
-// for i in $(seq 10); do ( echo "run $i" && ./gradlew test --tests "io.github.demiourgoi.linoleum.examples.MaudeLotrBombadilLivenessTest" --rerun-tasks ) || break; done
+// for i in $(seq 10); do ( echo "run $i" && ./gradlew test --tests "io.github.demiourgoi.linoleum.examples.MaudeLotrBombadilBoundedResponseTest" --rerun-tasks ) || break; done
 @RunWith(classOf[JUnitRunner])
-class MaudeLotrBombadilLivenessTest extends org.specs2.mutable.Specification {
+class MaudeLotrBombadilBoundedResponseTest extends org.specs2.mutable.Specification {
   def bombadilSpan = {
     val userMsgEvent = Event
       .newBuilder()
@@ -76,8 +76,8 @@ class MaudeLotrBombadilLivenessTest extends org.specs2.mutable.Specification {
     spanBuilderToSpanInfo(span)
   }
 
-  "For the MaudeLotrBombadilLiveness example" >> {
-    import maudeLotrBombadilLivenessMonitor._
+  "For the MaudeLotrBombadilBoundedResponse example" >> {
+    import maudeLotrBombadilBoundedResponseMonitor._
 
     "The rule [span-end-no-rage-no-end-turn] applies as expected when rage is pending" >> {
       if (!MistralClient.isMistralApiKeyAvailableOnEnv()) {

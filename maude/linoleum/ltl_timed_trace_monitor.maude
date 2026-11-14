@@ -12,7 +12,7 @@
 
     ("always, when P then Q within N ns") can be monitored, which is what the
     hand-written Linoleum monitors express with a "number of turns" countdown
-    (see lotrbot_bombadil_liveness.maude).
+    (see lotrbot_bombadil_bounded_response.maude).
 
     It imports ltl_trace_monitor.maude and reuses its alphabet (Atom, _holds_,
     the built-in atoms), its Verdict type, and its helpers (atomF, notF,

@@ -74,7 +74,7 @@ make -C ../lotrbot run/simple-canned-chat
 make -C ../lotrbot run/simple-canned-chat IMAGE_GEN_MIN_SLEEP_SECS=0.5 IMAGE_GEN_MAX_SLEEP_SECS=0.6 
 #### this forces a pass of MaudeLotrImageGenSafety
 make -C ../lotrbot run/simple-canned-chat IMAGE_GEN_MIN_SLEEP_SECS=0.1 IMAGE_GEN_MAX_SLEEP_SECS=0.2
-## Trigger the Tom Bombadil interaction for the liveness example
+## Trigger the Tom Bombadil interaction for the bounded response example
 make -C ../lotrbot run/bombadil-chat
 
 ## Trigger the gatlin load generator
@@ -100,9 +100,9 @@ source ~/.lotrbot.env
 
 ### Maude image generation safety example
 make clean run EXAMPLE=MaudeLotrImageGenSafety.yaml 2>&1 | tee run.log
-### Maude bombadil rage liveness example: note we need Mistral credentials to evaluate the politeness of the answers from Maude
+### Maude bombadil rage bounded response example: note we need Mistral credentials to evaluate the politeness of the answers from Maude
 source ~/.lotrbot.env
-make clean run EXAMPLE=MaudeLotrBombadilLiveness.yaml 2>&1 | tee run.log
+make clean run EXAMPLE=MaudeLotrBombadilBoundedResponse.yaml 2>&1 | tee run.log
 
 # 4. To get all spans found in the input in Maude format, one span per line
 find app/maude_terms -type f -exec cat {} + > maude_terms.maudes
@@ -178,7 +178,7 @@ make -C ../gatling-load-gen run
 cd linoleum-ltlss-examples
 source ~/.lotrbot.env
 # builds fat JAR + submits to the cluster
-make flink/run EXAMPLE=MaudeLotrBombadilLiveness.yaml
+make flink/run EXAMPLE=MaudeLotrBombadilBoundedResponse.yaml
 # Cleanup
 ## stop the cluster
 make flink/stop

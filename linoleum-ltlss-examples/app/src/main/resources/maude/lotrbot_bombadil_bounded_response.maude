@@ -1,5 +1,5 @@
 ***(
-Agent rage liveness module
+Agent rage bounded response module
 
 This defines a monitor to check that every time the user mentions Tom Bombadil the
 agent eventually gets irritated and insults the user, in less that a configured number 
@@ -17,21 +17,21 @@ fmod BOMBADIL-HOOKS is
   pr STRING .
   --- Implemented by app/src/main/scala/io/github/demiourgoi/linoleum/examples/IsPoliteTextOpHook.scala
   --- Registered as rl hook on app/src/main/scala/io/github/demiourgoi/linoleum/examples/Main.scala
-  --- at maudeLotrBombadilLivenessMonitor
+  --- at maudeLotrBombadilBoundedResponseMonitor
   op isPoliteText : String ~> Bool [special ( id-hook SpecialHubSymbol )] .
 endfm
 
-fmod BOMBADIL-LIVENESS-PARAMS is
+fmod BOMBADIL-BOUNDED-RESPONSE-PARAMS is
   pr NAT .
   op turnsToRageTimeout : -> Nat .
   eq turnsToRageTimeout = 5 . 
 endfm
 
-omod BOMBADIL-LIVENESS is
+omod BOMBADIL-BOUNDED-RESPONSE is
   pr TRACE-CLASS-OBJECTS .
   pr JSON-OPS .
   pr BOMBADIL-HOOKS .
-  pr BOMBADIL-LIVENESS-PARAMS .
+  pr BOMBADIL-BOUNDED-RESPONSE-PARAMS .
 
   vars M O : Oid .
   vars Obj S : Object .
@@ -165,8 +165,8 @@ omod BOMBADIL-LIVENESS is
 endom
 
 --- Note: must be an omod for partial matching on object fields to work
-omod BOMBADIL-LIVENESS-PROPS is
-  pr BOMBADIL-LIVENESS .
+omod BOMBADIL-BOUNDED-RESPONSE-PROPS is
+  pr BOMBADIL-BOUNDED-RESPONSE .
   inc SATISFACTION . 
   inc CONFIGURATION .
   subsort Configuration < State .
@@ -207,4 +207,4 @@ rew[100] isBotRageSpan(< span("foo") : Span | traceId : "",  spanId : "", parent
 load ~/systems/maude/latest/model-checker.maude .
 load ~/git/demiourgoi/Linoleum/maude/linoleum/trace.maude .
 load ~/git/demiourgoi/Linoleum/maude/json/json.maude .
-load lotrbot_bombadil_liveness.maude .
+load lotrbot_bombadil_bounded_response.maude .
