@@ -1,0 +1,84 @@
+load pubsub.maude
+
+*** Scenario
+***
+*** topic(0) has two subscriptions:
+***  - subscription(0): no backend filter; handler(0) has no client filter
+***    and considers version 2.0 incompatible; two workers.
+***  - subscription(1): backend filter origin = user; handler(1) only
+***    accepts version 3.0 (client filter); one worker.
+***
+*** Each publication carries an attribute "key" so that properties can
+*** refer to it independently of the messageId assigned by the topic.
+
+mod TEST is
+ pr PUBSUB-SEMANTICS .
+
+ var N : Nat .
+
+ op payload : -> Value .
+ eq payload = v("customer_id" |-> v(123)) .
+
+ op attrs : String String String -> Value .  *** key, origin, version
+ eq attrs(K:String, O:String, V:String) =
+      v(("key" |-> v(K:String), "origin" |-> v(O:String), "version" |-> v(V:String))) .
+
+ ops publisher0 publisher1 : -> Object .
+ eq publisher0 = < publisher(0) : Publisher |
+                     outbox : pub(topic(0), payload, attrs("a", "api", "1.0")) ;
+                              pub(topic(0), payload, attrs("b", "api", "2.0")) ;
+                              pub(topic(0), payload, attrs("e", "user", "4.0")) > .
+ eq publisher1 = < publisher(1) : Publisher |
+                     outbox : pub(topic(0), payload, attrs("c", "user", "3.0")) ;
+                              pub(topic(0), corrupt, attrs("d", "user", "3.0")) > .
+
+ op topic0 : -> Object .
+ eq topic0 = < topic(0) : Topic | subscriptions : subscription(0) subscription(1),
+                                  nextId : 0 > .
+
+ ops subscription0 subscription1 : -> Object .
+ eq subscription0 = < subscription(0) : Subscription | backendFilter : noFilter,
+                                                       backlog : noEntries > .
+ eq subscription1 = < subscription(1) : Subscription | backendFilter : "origin" = v("user"),
+                                                       backlog : noEntries > .
+
+ ops handler0 handler1 : -> Object .
+ eq handler0 = < handler(0) : Handler | subscription : subscription(0), filter : inherit,
+                                        incompatible : "version" = v("2.0"),
+                                        log : noEvents > .
+ eq handler1 = < handler(1) : Handler | subscription : subscription(1),
+                                        filter : "version" = v("3.0"),
+                                        incompatible : never, log : noEvents > .
+
+ ops workers : -> Configuration .
+ eq workers = < worker(0) : Worker | subscription : subscription(0), status : idle >
+              < worker(1) : Worker | subscription : subscription(0), status : idle >
+              < worker(2) : Worker | subscription : subscription(1), status : idle > .
+
+ op settings : -> Object .
+ eq settings = < rele : Rele | filterSubsBy : noFilter, unrecoverableMiddleware : true > .
+
+ *** scenario(N, Pubs): publishers Pubs, at most N faults
+ op scenario : Nat Configuration -> Configuration .
+ eq scenario(N, PUBS:Configuration) =
+              < env : Env | faults : N, errorWeight : 0.1, expiryWeight : 0.05 >
+              settings
+              PUBS:Configuration
+              topic0
+              subscription0 subscription1
+              handler0 handler1
+              workers .
+
+ *** Full scenario: five messages covering every case
+ op init : Nat -> Configuration .
+ eq init(N) = scenario(N, publisher0 publisher1) .
+
+ *** Small scenario for model checking with faults: message "a" goes only
+ *** to subscription(0), message "c" goes to both subscriptions
+ op small : Nat -> Configuration .
+ eq small(N) = scenario(N, < publisher(0) : Publisher |
+                              outbox : pub(topic(0), payload, attrs("a", "api", "1.0")) ;
+                                       pub(topic(0), payload, attrs("c", "user", "3.0")) >) .
+endm
+
+*** Try for instance: rew init(0) .

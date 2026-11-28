@@ -1,209 +1,286 @@
+*** Model of Google Cloud Pub/Sub as used through Relé
+*** as described in https://mercadonarele.readthedocs.io - single semantics.
+***
+*** The same rules are used for LTL model checking (nondeterministic choice)
+*** and, later, for statistical model checking with umaudemc
+*** with probabilities assigned to rules through their metadata attribute.
+*** Faults are separate, labelled rules that consume a budget from the
+*** environment object, so that the state space stays finite when model
+*** checking.
+
 load ../json/json.maude
 
-omod DATA-STRUCTURES is
+omod PUBSUB-DATA is
  pr JSON-OPS .
+ pr CONVERSION .
 
- sort PublisherId TopicName SubscriptionName SubscriberId .
- subsort PublisherId TopicName SubscriptionName SubscriberId < Oid .
+ *** Identifiers
+ sorts PublisherId TopicName SubscriptionName WorkerId HandlerId .
+ subsorts PublisherId TopicName SubscriptionName WorkerId HandlerId < Oid .
 
  op publisher : Nat -> PublisherId [ctor] .
  op topic : Nat -> TopicName [ctor] .
  op subscription : Nat -> SubscriptionName [ctor] .
- op subscriber : Nat -> SubscriberId [ctor] .
+ op worker : Nat -> WorkerId [ctor] .
+ op handler : Nat -> HandlerId [ctor] .
+ ops rele env : -> Oid [ctor] .
 
- sort ExpirationPolicy .
+ *** Payload that cannot be decoded as JSON by the worker
+ op corrupt : -> Value [ctor] .
 
- op never : -> ExpirationPolicy [ctor] .
- op immediateRedelivery : -> ExpirationPolicy [ctor] .
- op exponentialBackoff : -> ExpirationPolicy [ctor] .
+ vars J : JSON .
+ var  F : Filter .
+ vars C C' : Cond .
+ vars D A MID : Value .
+ var  N : Nat .
+
+ *** Conditions over message attributes. Filters come from JSON-OPS;
+ *** noFilter accepts everything, never accepts nothing and inherit is
+ *** used by handlers to fall back to the global FILTER_SUBS_BY.
+ sort Cond .
+ subsort Filter < Cond .
+ op never : -> Cond [ctor] .
+ op inherit : -> Cond [ctor] .
+
+ op holds : JSON Cond -> Bool .
+ eq holds(J, F) = evalAttributes(J, F) .
+ eq holds(J, never) = false .
+
+ *** effective(own, global): a handler filter overrides the global one
+ op effective : Cond Cond -> Cond .
+ eq effective(inherit, C') = C' .
+ eq effective(C, C') = C [owise] .
+
+ *** rele.publish(topic, data, **attrs)
+ sorts Publication PubList .
+ subsort Publication < PubList .
+ op pub : TopicName Value Value -> Publication [ctor] .
+ op noPubs : -> PubList [ctor] .
+ op _;_ : PubList PubList -> PubList [ctor assoc id: noPubs] .
+
+ *** Subscriptions attached to a topic
+ sort SubSet .
+ subsort SubscriptionName < SubSet .
+ op noSubs : -> SubSet [ctor] .
+ op __ : SubSet SubSet -> SubSet [ctor assoc comm id: noSubs] .
+
+ *** Message as delivered by Pub/Sub; the messageId is assigned by the topic
+ op envelope : Nat Value Value -> JSON .
+ eq envelope(N, D, A) = v("message" |-> v(("data" |-> D,
+                                            "messageId" |-> v(string(N, 10)),
+                                            "attributes" |-> A))) .
+
+ op msgId : JSON -> Value .
+ eq msgId(J) = J . ("message" . "messageId") .
+
+ op attributes : JSON -> Value .
+ eq attributes(J) = J . ("message" . "attributes") .
+
+ op data : JSON -> Value .
+ eq data(J) = J . ("message" . "data") .
+
+ *** Backlog of a subscription: messages waiting to be acknowledged
+ sorts LeaseState Entry Backlog .
+ subsort Entry < Backlog .
+ op available : -> LeaseState [ctor] .
+ op leased : WorkerId -> LeaseState [ctor] .
+ op [_,_] : JSON LeaseState -> Entry [ctor] .
+ op noEntries : -> Backlog [ctor] .
+ op __ : Backlog Backlog -> Backlog [ctor assoc comm id: noEntries] .
+
+ *** Worker threads (THREADS_PER_SUBSCRIPTION)
+ sort WorkerStatus .
+ op idle : -> WorkerStatus [ctor] .
+ op busy : JSON -> WorkerStatus [ctor] .
+
+ *** What happened when a handler got a message (used by properties and,
+ *** later, to produce traces for Linoleum)
+ sorts Event Log .
+ subsort Event < Log .
+ *** Events carry the messageId and the attributes of the message
+ ops processed failed unrecoverable filtered undecodable : Value Value -> Event [ctor] .
+ op noEvents : -> Log [ctor] .
+ *** Multiset: ordering will come from timestamps once time is added
+ op _|_ : Log Log -> Log [ctor assoc comm id: noEvents] .
 endom
 
-view SubscriptionName from TRIV to DATA-STRUCTURES is
- sort Elt to SubscriptionName .
-endv
-
-view SubscriberId from TRIV to DATA-STRUCTURES is
- sort Elt to SubscriberId .
-endv
-
-view Filter from TRIV to DATA-STRUCTURES is
- sort Elt to Filter .
-endv
-
 omod PUBSUB-SYNTAX is
- pr MAP{SubscriberId, Filter} .
- pr LIST{SubscriptionName} .
+ pr PUBSUB-DATA .
 
- class Publisher | topicName : TopicName, msgs : JL, orderingKey : String,
-                   publishTime : Nat, retryPolicy : ExpirationPolicy .
+ class Publisher | outbox : PubList .
+ class Topic | subscriptions : SubSet, nextId : Nat .
+ *** Pub/Sub subscription (backend_filter_by is applied here)
+ class Subscription | backendFilter : Cond, backlog : Backlog .
+ *** Relé @sub handler: client-side filter_by and the messages it
+ *** considers incompatible (it raises UnrecoverableException on them)
+ class Handler | subscription : SubscriptionName, filter : Cond,
+                 incompatible : Cond, log : Log .
+ class Worker | subscription : SubscriptionName, status : WorkerStatus .
+ *** Global Relé settings
+ class Rele | filterSubsBy : Cond, unrecoverableMiddleware : Bool .
+ *** Environment: remaining number of faults and the weight of each kind of
+ *** fault (used by umaudemc --assign metadata; ignored by modelCheck)
+ class Env | faults : Nat, errorWeight : Float, expiryWeight : Float .
 
- class Topic | subscriptions : List{SubscriptionName},
-               messageStoragePolicy : JSON, labels : JSON,
-               kmsKeyName : String, retentionDuration : Nat .
-
- class Subscription | subscribers : Map{SubscriberId, Filter} .
-
- class Subscriber | received : JL .
-
- msg to_:_ : TopicName JSON -> Msg [prec 35] .
- msg to_:_ : SubscriptionName JSON -> Msg [prec 35] .
- msg to_:_ : SubscriberId JSON -> Msg [prec 35] .
+ msg toTopic : TopicName Value Value -> Msg [ctor] .
+ msg toSub : SubscriptionName JSON -> Msg [ctor] .
+ msg ack : SubscriptionName Value -> Msg [ctor] .
+ *** The ack deadline of a lease held by a worker has passed
+ msg leaseTimeout : SubscriptionName Value WorkerId -> Msg [ctor] .
 endom
 
 omod PUBSUB-SEMANTICS is
  pr PUBSUB-SYNTAX .
 
- var  SF : Entry{SubscriberId, Filter} .
- var  MSF : Map{SubscriberId, Filter} .
- var  LSN : List{SubscriptionName} .
- var  SN : SubscriptionName .
- var  SID : SubscriberId .
- var  PI : PublisherId .
+ var  P : PublisherId .
  var  TN : TopicName .
- var  F : Filter .
+ var  SN : SubscriptionName .
+ var  SS : SubSet .
+ vars W W' : WorkerId .
+ var  H : HandlerId .
+ var  PL : PubList .
+ var  B : Backlog .
  var  J : JSON .
- var  JL : JL .
+ vars D A MID : Value .
+ vars C G I : Cond .
+ var  L : Log .
+ var  LS : LeaseState .
+ var  M : Bool .
+ vars N K : Nat .
+ var  R : Float .
 
- op broadcast : List{SubscriptionName} JSON -> Configuration .
- eq broadcast(nil, J) = none .
- eq broadcast(SN LSN, J) = to SN : J
-                           broadcast(LSN, J) .
+ op fanout : SubSet JSON -> Configuration .
+ eq fanout(noSubs, J) = none .
+ eq fanout(SN SS, J) = toSub(SN, J) fanout(SS, J) .
 
- op broadcast : Map{SubscriberId, Filter} JSON -> Configuration .
- eq broadcast(empty, J) = none .
- eq broadcast((SID |-> F, MSF), J) = if evalAttributes(J, F)
-                                     then to SID : J
-                                     else none
-                                     fi
-                                     broadcast(MSF, J) .
+ *** Messages filtered by the backend are acknowledged by Pub/Sub itself
+ op admit : JSON Cond Backlog -> Backlog .
+ eq admit(J, C, B) = if holds(J, C) then B [J, available] else B fi .
 
- rl [publisher-to-topic] :
-    < PI : Publisher | topicName : TN, msgs : J $ JL >
- => < PI : Publisher | msgs : JL >
-    to TN : J .
+ op remove : Backlog Value -> Backlog .
+ ceq remove(B [J, LS], MID) = B if msgId(J) == MID .
+ eq remove(B, MID) = B [owise] .
 
- rl [topic-to-subscription] :
-    to TN : J
-    < TN : Topic | subscriptions : LSN >
- => < TN : Topic | >
-    broadcast(LSN, J) .
+ *** Only the worker currently holding the lease can lose it
+ op expire : Backlog Value WorkerId -> Backlog .
+ ceq expire(B [J, leased(W)], MID, W) = B [J, available] if msgId(J) == MID .
+ eq expire(B, MID, W) = B [owise] .
 
- rl [subscription-to-subscriber] :
-    to SN : J
-    < SN : Subscription | subscribers : MSF >
- => < SN : Subscription | >
-    broadcast(MSF, J) .
+ ********************
+ *** Pub/Sub side ***
+ ********************
 
- rl [subscriber] :
-    to SID : J
-    < SID : Subscriber | received : JL >
- => < SID : Subscriber | received : JL $ J > .
+ rl [publish] :
+    < P : Publisher | outbox : pub(TN, D, A) ; PL >
+ => < P : Publisher | outbox : PL >
+    toTopic(TN, D, A) .
+
+ *** Internal Pub/Sub steps are instantaneous (equations); losses in
+ *** transit are modelled as variants of the rule that sends the message.
+ eq toTopic(TN, D, A)
+    < TN : Topic | subscriptions : SS, nextId : N >
+  = < TN : Topic | subscriptions : SS, nextId : s N >
+    fanout(SS, envelope(N, D, A)) .
+
+ eq toSub(SN, J)
+    < SN : Subscription | backendFilter : C, backlog : B >
+  = < SN : Subscription | backendFilter : C, backlog : admit(J, C, B) > .
+
+ *** Any idle worker of the subscription can pull any available message:
+ *** Pub/Sub guarantees neither order nor which worker gets it
+ rl [pull] :
+    < SN : Subscription | backlog : B [J, available] >
+    < W : Worker | subscription : SN, status : idle >
+ => < SN : Subscription | backlog : B [J, leased(W)] >
+    < W : Worker | status : busy(J) > .
+
+ eq ack(SN, MID)
+    < SN : Subscription | backlog : B >
+  = < SN : Subscription | backlog : remove(B, MID) > .
+
+ eq leaseTimeout(SN, MID, W)
+    < SN : Subscription | backlog : B >
+  = < SN : Subscription | backlog : expire(B, MID, W) > .
+
+ *****************************************
+ *** Relé side (rele.subscription.Callback)
+ *****************************************
+
+ *** json.loads fails: the message is acked and lost
+ crl [undecodable] :
+     < W : Worker | subscription : SN, status : busy(J) >
+     < H : Handler | subscription : SN, log : L >
+  => < W : Worker | status : idle >
+     < H : Handler | log : L | undecodable(msgId(J), attributes(J)) >
+     ack(SN, msgId(J))
+  if data(J) == corrupt .
+
+ *** filter_by (or FILTER_SUBS_BY) returns False: the handler is not
+ *** called, returns None and the message is acked
+ crl [client-filtered] :
+     < W : Worker | subscription : SN, status : busy(J) >
+     < H : Handler | subscription : SN, filter : C, log : L >
+     < rele : Rele | filterSubsBy : G >
+  => < W : Worker | status : idle >
+     < H : Handler | log : L | filtered(msgId(J), attributes(J)) >
+     < rele : Rele | >
+     ack(SN, msgId(J))
+  if data(J) =/= corrupt /\ not holds(J, effective(C, G)) .
+
+ crl [handler-ok] :
+     < W : Worker | subscription : SN, status : busy(J) >
+     < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
+     < rele : Rele | filterSubsBy : G >
+  => < W : Worker | status : idle >
+     < H : Handler | log : L | processed(msgId(J), attributes(J)) >
+     < rele : Rele | >
+     ack(SN, msgId(J))
+  if data(J) =/= corrupt /\ holds(J, effective(C, G)) /\ not holds(J, I) .
+
+ *** UnrecoverableException: acked only if UnrecoverableMiddleWare is
+ *** installed; otherwise it is an ordinary exception and the message will
+ *** be redelivered when the lease expires
+ crl [handler-unrecoverable] :
+     < W : Worker | subscription : SN, status : busy(J) >
+     < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
+     < rele : Rele | filterSubsBy : G, unrecoverableMiddleware : M >
+  => < W : Worker | status : idle >
+     < H : Handler | log : L | unrecoverable(msgId(J), attributes(J)) >
+     < rele : Rele | >
+     if M then ack(SN, msgId(J)) else leaseTimeout(SN, msgId(J), W) fi
+  if data(J) =/= corrupt /\ holds(J, effective(C, G)) /\ holds(J, I) .
+
+ **************
+ *** Faults ***
+ **************
+
+ *** Transient exception in the handler: no ack, so the lease expires
+ crl [handler-error] :
+     < env : Env | faults : s K, errorWeight : R >
+     < W : Worker | subscription : SN, status : busy(J) >
+     < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
+     < rele : Rele | filterSubsBy : G >
+  => < env : Env | faults : K >
+     < W : Worker | status : idle >
+     < H : Handler | log : L | failed(msgId(J), attributes(J)) >
+     < rele : Rele | >
+     leaseTimeout(SN, msgId(J), W)
+  if data(J) =/= corrupt /\ holds(J, effective(C, G)) /\ not holds(J, I)
+  [metadata "R"] .
+
+ *** The ack deadline passes before the ack arrives (slow handler or slow
+ *** ack): the message becomes available again and may be duplicated
+ rl [premature-expiry] :
+    < env : Env | faults : s K, expiryWeight : R >
+    < SN : Subscription | backlog : B [J, leased(W)] >
+ => < env : Env | faults : K >
+    < SN : Subscription | backlog : B [J, available] >
+    [metadata "R"] .
 endom
-
-mod TEST is
- pr PUBSUB-SEMANTICS .
-
- ops msg0 msg1 msg2 msg3 : -> JSON .
- eq msg0 = v("message" |-> v(("data"        |-> v("eyJldmVudCI6ICJ1c3VhcmlvX2NyZWFkbyJ9"),
-                              "messageId"   |-> v("0"),
-                              "publishTime" |-> v("2025-11-19T12:34:56.000Z"),
-                              "attributes"  |-> v(("event"   |-> v("user_created"),
-                                                   "origin"  |-> v("api"),
-                                                   "version" |-> v("1.0")
-                                                   )),
-                              "subscription" |-> v("projects/my-project/subscriptions/my-sub")
-                             ))
-            ) .
- eq msg1 = v("message" |-> v(("data"        |-> v("eyJldmVudCI6ICJ1c3VhcmlvX2NyZWFkbyJ9"),
-                              "messageId"   |-> v("1"),
-                              "publishTime" |-> v("2025-11-19T12:34:56.000Z"),
-                              "attributes"  |-> v(("event"   |-> v("user_created"),
-                                                   "origin"  |-> v("api"),
-                                                   "version" |-> v("2.0")
-                                                   )),
-                              "subscription" |-> v("projects/my-project/subscriptions/my-sub")
-                             ))
-            ) .
- eq msg2 = v("message" |-> v(("data"        |-> v("eyJldmVudCI6ICJ1c3VhcmlvX2NyZWFkbyJ9"),
-                              "messageId"   |-> v("2"),
-                              "publishTime" |-> v("2025-11-19T12:34:56.000Z"),
-                              "attributes"  |-> v(("event"   |-> v("user_created"),
-                                                   "origin"  |-> v("user"),
-                                                   "version" |-> v("3.0")
-                                                   )),
-                              "subscription" |-> v("projects/my-project/subscriptions/my-sub")
-                             ))
-            ) .
- eq msg3 = v("message" |-> v(("data"        |-> v("eyJldmVudCI6ICJ1c3VhcmlvX2NyZWFkbyJ9"),
-                              "messageId"   |-> v("3"),
-                              "publishTime" |-> v("2025-11-19T12:34:56.000Z"),
-                              "attributes"  |-> v(("event"   |-> v("user_created"),
-                                                   "origin"  |-> v("user"),
-                                                   "version" |-> v("3.0")
-                                                   )),
-                              "subscription" |-> v("projects/my-project/subscriptions/my-sub")
-                             ))
-            ) .
-
- ops publisher0 publisher1 : -> Object .
- eq publisher0 = < publisher(0) : Publisher | topicName : topic(0), msgs : msg0 $ msg1,
-                                              retryPolicy : never > .
- eq publisher1 = < publisher(1) : Publisher | topicName : topic(0), msgs : msg2 $ msg3,
-                                              retryPolicy : never  > .
-
- op topic : -> Object .
- eq topic = < topic(0) : Topic | subscriptions : subscription(0) subscription(1) > .
-
- ops filter0 filter1 filter2 : -> Filter .
- eq filter0 = "origin" = v("api") .
- eq filter1 = "origin" = v("user") .
- eq filter2 = "version" = v("1.0") .
-
- ops subscription0 subscription1 : -> Object .
- eq subscription0 = < subscription(0) : Subscription | subscribers : (subscriber(0) |-> filter0,
-                                                                      subscriber(1) |-> filter1) > .
- eq subscription1 = < subscription(1) : Subscription | subscribers : (subscriber(2) |-> filter2) > .
-
- ops subscriber0 subscriber1 subscriber2 : -> Object .
- eq subscriber0 = < subscriber(0) : Subscriber | received : mtJL > .
- eq subscriber1 = < subscriber(1) : Subscriber | received : mtJL > .
- eq subscriber2 = < subscriber(2) : Subscriber | received : mtJL > .
-
- op init : -> Configuration .
- eq init = publisher0 publisher1
-           topic
-           subscription0 subscription1
-           subscriber0 subscriber1 subscriber2 .
-endm
-
-rew init .
-
-*** TODO ACK - Funcionas o petas
-*** Política de reintentos - Tiempo y máximo de reintentos
 
 eof
 
-< publisher(0) : Publisher | topicName : topic(0), msgs : mtJL >
-< publisher(1) : Publisher | topicName : topic(0), msgs : mtJL >
-
-< topic(0) : Topic | subscriptions : (subscription(0) subscription(1)) >
-
-< subscription(0) : Subscription | subscribers : (subscriber(0) |-> "origin" = v("api"), subscriber(1) |-> "origin" = v("user")) >
-< subscription(1) : Subscription | subscribers : subscriber(2) |-> "version" = v("1.0") >
-
-< subscriber(0) : Subscriber | received :
-    (v("message" |-> v(("attributes" |-> v(("event" |-> v("user_created"), "origin" |-> v("api"), "version" |-> v("1.0"))), "data" |-> v("eyJldmVudCI6ICJ1c3VhcmlvX2NyZWFkbyJ9"), "messageId" |-> v("0"), "publishTime" |-> v(
-    "2025-11-19T12:34:56.000Z"), "subscription" |-> v("projects/my-project/subscriptions/my-sub")))) $ v("message" |-> v(("attributes" |-> v(("event" |-> v("user_created"), "origin" |-> v("api"), "version" |-> v("2.0"))), "data" |-> v(
-    "eyJldmVudCI6ICJ1c3VhcmlvX2NyZWFkbyJ9"), "messageId" |-> v("1"), "publishTime" |-> v("2025-11-19T12:34:56.000Z"), "subscription" |-> v("projects/my-project/subscriptions/my-sub"))))) >
-
-< subscriber(1) : Subscriber | received : (v("message" |->
-    v(("attributes" |-> v(("event" |-> v("user_created"), "origin" |-> v("user"), "version" |-> v("3.0"))), "data" |-> v("eyJldmVudCI6ICJ1c3VhcmlvX2NyZWFkbyJ9"), "messageId" |-> v("2"), "publishTime" |-> v("2025-11-19T12:34:56.000Z"),
-    "subscription" |-> v("projects/my-project/subscriptions/my-sub")))) $ v("message" |-> v(("attributes" |-> v(("event" |-> v("user_created"), "origin" |-> v("user"), "version" |-> v("3.0"))), "data" |-> v("eyJldmVudCI6ICJ1c3VhcmlvX2NyZWFkbyJ9"),
-    "messageId" |-> v("3"), "publishTime" |-> v("2025-11-19T12:34:56.000Z"), "subscription" |-> v("projects/my-project/subscriptions/my-sub"))))) > < subscriber(2) : Subscriber | received : v("message" |-> v(("attributes" |-> v(("event" |-> v(
-    "user_created"), "origin" |-> v("api"), "version" |-> v("1.0"))), "data" |-> v("eyJldmVudCI6ICJ1c3VhcmlvX2NyZWFkbyJ9"), "messageId" |-> v("0"), "publishTime" |-> v("2025-11-19T12:34:56.000Z"), "subscription" |-> v(
-    "projects/my-project/subscriptions/my-sub")))) >
-
-rew init .
+Notas de referencia (Pub/Sub)
 
 Publisher
 

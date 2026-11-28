@@ -1,0 +1,98 @@
+*** Properties and observations of the Pub/Sub + Relé model.
+*** Everything is checked with umaudemc on the same rules (see analyze.sh):
+***  - LTL:         umaudemc check pubsub_props.maude TERM FORMULA
+***  - statistical: umaudemc scheck pubsub_props.maude TERM QUERY.quatex --assign metadata
+
+load pubsub_test.maude
+load model-checker.maude
+
+omod PUBSUB-PROPS is
+ pr TEST .
+ pr SATISFACTION .
+
+ subsort Configuration < State .
+
+ var  H : HandlerId .
+ var  SN : SubscriptionName .
+ var  C : Configuration .
+ vars L L' L'' : Log .
+ var  E : Event .
+
+ var  B : Backlog .
+ vars K : String .
+
+ vars MID A : Value .
+
+ op key : Value -> Value .
+ eq key(A) = A . "key" .
+
+ op attrsOf : Event -> Value .
+ eq attrsOf(processed(MID, A)) = A .
+ eq attrsOf(failed(MID, A)) = A .
+ eq attrsOf(unrecoverable(MID, A)) = A .
+ eq attrsOf(filtered(MID, A)) = A .
+ eq attrsOf(undecodable(MID, A)) = A .
+
+ *** Events of handler H for the message with the given key
+ ops processed unrecoverable filtered undecodable failed seen duplicated
+     : HandlerId String -> Prop [ctor] .
+
+ ceq < H : Handler | log : L | processed(MID, A) | L' > C |= processed(H, K) = true
+  if key(A) == v(K) .
+ ceq < H : Handler | log : L | unrecoverable(MID, A) | L' > C |= unrecoverable(H, K) = true
+  if key(A) == v(K) .
+ ceq < H : Handler | log : L | filtered(MID, A) | L' > C |= filtered(H, K) = true
+  if key(A) == v(K) .
+ ceq < H : Handler | log : L | undecodable(MID, A) | L' > C |= undecodable(H, K) = true
+  if key(A) == v(K) .
+ ceq < H : Handler | log : L | failed(MID, A) | L' > C |= failed(H, K) = true
+  if key(A) == v(K) .
+ ceq < H : Handler | log : L | E | L' > C |= seen(H, K) = true
+  if key(attrsOf(E)) == v(K) .
+ *** The handler has processed the same message twice
+ ceq < H : Handler | log : L | processed(MID, A) | L' | processed(MID, A) | L'' > C
+     |= duplicated(H, K) = true
+  if key(A) == v(K) .
+
+ *** Some handler processed some message twice
+ op someDuplicate : -> Prop [ctor] .
+ eq < H : Handler | log : L | processed(MID, A) | L' | processed(MID, A) | L'' > C
+    |= someDuplicate = true .
+
+ *** Nothing pending in the subscription
+ op drained : SubscriptionName -> Prop [ctor] .
+ eq < SN : Subscription | backlog : noEntries > C |= drained(SN) = true .
+
+ eq C |= P:Prop = false [owise] .
+
+ *** Observation for statistical model checking (QuaTEx s.rval):
+ *** some handler processed the same message twice
+ op hasDup : Configuration -> Bool .
+ eq hasDup(< H : Handler | log : processed(MID, A) | processed(MID, A) | L > C) = true .
+ eq hasDup(C) = false [owise] .
+endom
+
+mod PUBSUB-ANALYSIS is
+ pr MODEL-CHECKER .
+ pr LTL-SIMPLIFIER .
+ pr PUBSUB-PROPS .
+
+ op everythingHandled : -> Formula .
+ eq everythingHandled =
+      processed(handler(0), "a") /\ unrecoverable(handler(0), "b") /\
+      processed(handler(0), "c") /\ undecodable(handler(0), "d") /\
+      processed(handler(0), "e") /\
+      processed(handler(1), "c") /\ undecodable(handler(1), "d") /\
+      filtered(handler(1), "e") /\
+      drained(subscription(0)) /\ drained(subscription(1)) .
+
+ *** The backend filter of subscription(1) hides messages with origin = api
+ op backendFilterHides : -> Formula .
+ eq backendFilterHides = ~ seen(handler(1), "a") /\ ~ seen(handler(1), "b") .
+
+ op smallHandled : -> Formula .
+ eq smallHandled =
+      processed(handler(0), "a") /\ processed(handler(0), "c") /\
+      processed(handler(1), "c") /\
+      drained(subscription(0)) /\ drained(subscription(1)) .
+endm
