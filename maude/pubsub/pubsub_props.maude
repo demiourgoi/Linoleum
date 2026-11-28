@@ -10,66 +10,107 @@ omod PUBSUB-PROPS is
  pr TEST .
  pr SATISFACTION .
 
- subsort Configuration < State .
+ subsort System < State .
 
  var  H : HandlerId .
  var  SN : SubscriptionName .
  var  C : Configuration .
  vars L L' L'' : Log .
  var  E : Event .
-
  var  B : Backlog .
- vars K : String .
-
- vars MID A : Value .
+ var  K : String .
+ vars MID MID' A A' : Value .
+ vars N N' T T' T0 T1 T0' T1' : Nat .
 
  op key : Value -> Value .
  eq key(A) = A . "key" .
 
  op attrsOf : Event -> Value .
- eq attrsOf(processed(MID, A)) = A .
- eq attrsOf(failed(MID, A)) = A .
- eq attrsOf(unrecoverable(MID, A)) = A .
- eq attrsOf(filtered(MID, A)) = A .
- eq attrsOf(undecodable(MID, A)) = A .
+ eq attrsOf(processed(MID, A, N, T0, T1)) = A .
+ eq attrsOf(failed(MID, A, N, T0, T1)) = A .
+ eq attrsOf(unrecoverable(MID, A, N, T0, T1)) = A .
+ eq attrsOf(filtered(MID, A, N, T0, T1)) = A .
+ eq attrsOf(undecodable(MID, A, N, T0, T1)) = A .
+
+ op endOf : Event -> Nat .
+ eq endOf(processed(MID, A, N, T0, T1)) = T1 .
+ eq endOf(failed(MID, A, N, T0, T1)) = T1 .
+ eq endOf(unrecoverable(MID, A, N, T0, T1)) = T1 .
+ eq endOf(filtered(MID, A, N, T0, T1)) = T1 .
+ eq endOf(undecodable(MID, A, N, T0, T1)) = T1 .
 
  *** Events of handler H for the message with the given key
  ops processed unrecoverable filtered undecodable failed seen duplicated
      : HandlerId String -> Prop [ctor] .
 
- ceq < H : Handler | log : L | processed(MID, A) | L' > C |= processed(H, K) = true
+ ceq { < H : Handler | log : L | processed(MID, A, N, T0, T1) > C } |= processed(H, K) = true
   if key(A) == v(K) .
- ceq < H : Handler | log : L | unrecoverable(MID, A) | L' > C |= unrecoverable(H, K) = true
+ ceq { < H : Handler | log : L | unrecoverable(MID, A, N, T0, T1) > C } |= unrecoverable(H, K) = true
   if key(A) == v(K) .
- ceq < H : Handler | log : L | filtered(MID, A) | L' > C |= filtered(H, K) = true
+ ceq { < H : Handler | log : L | filtered(MID, A, N, T0, T1) > C } |= filtered(H, K) = true
   if key(A) == v(K) .
- ceq < H : Handler | log : L | undecodable(MID, A) | L' > C |= undecodable(H, K) = true
+ ceq { < H : Handler | log : L | undecodable(MID, A, N, T0, T1) > C } |= undecodable(H, K) = true
   if key(A) == v(K) .
- ceq < H : Handler | log : L | failed(MID, A) | L' > C |= failed(H, K) = true
+ ceq { < H : Handler | log : L | failed(MID, A, N, T0, T1) > C } |= failed(H, K) = true
   if key(A) == v(K) .
- ceq < H : Handler | log : L | E | L' > C |= seen(H, K) = true
+ ceq { < H : Handler | log : L | E > C } |= seen(H, K) = true
   if key(attrsOf(E)) == v(K) .
  *** The handler has processed the same message twice
- ceq < H : Handler | log : L | processed(MID, A) | L' | processed(MID, A) | L'' > C
+ ceq { < H : Handler | log : L | processed(MID, A, N, T0, T1)
+                               | processed(MID, A', N', T0', T1') > C }
      |= duplicated(H, K) = true
   if key(A) == v(K) .
 
  *** Some handler processed some message twice
  op someDuplicate : -> Prop [ctor] .
- eq < H : Handler | log : L | processed(MID, A) | L' | processed(MID, A) | L'' > C
+ eq { < H : Handler | log : L | processed(MID, A, N, T0, T1)
+                              | processed(MID, A', N', T0', T1') > C }
     |= someDuplicate = true .
 
  *** Nothing pending in the subscription
  op drained : SubscriptionName -> Prop [ctor] .
- eq < SN : Subscription | backlog : noEntries > C |= drained(SN) = true .
+ eq { < SN : Subscription | backlog : noEntries > C } |= drained(SN) = true .
 
- eq C |= P:Prop = false [owise] .
+ *** Timed propositions: the current time is before T, and handler H
+ *** handled the message with the given key (whatever the outcome)
+ *** before T
+ ops before : Nat -> Prop [ctor] .
+ op handledBefore : HandlerId String Nat -> Prop [ctor] .
+ ceq { < clock : Clock | now : T' > C } |= before(T) = true if T' < T .
+ ceq { < H : Handler | log : L | E > C } |= handledBefore(H, K, T) = true
+  if key(attrsOf(E)) == v(K) /\ endOf(E) < T .
 
- *** Observation for statistical model checking (QuaTEx s.rval):
- *** some handler processed the same message twice
- op hasDup : Configuration -> Bool .
- eq hasDup(< H : Handler | log : processed(MID, A) | processed(MID, A) | L > C) = true .
- eq hasDup(C) = false [owise] .
+ eq S:System |= P:Prop = false [owise] .
+
+ *** Observations for statistical model checking (QuaTEx s.rval)
+
+ *** Some handler processed the same message twice
+ op hasDup : System -> Bool .
+ eq hasDup({ < H : Handler | log : processed(MID, A, N, T0, T1)
+                                 | processed(MID, A', N', T0', T1') | L > C }) = true .
+ eq hasDup(S:System) = false [owise] .
+
+ *** Nothing is pending: no publications, messages in transit, busy
+ *** workers or messages in the backlogs
+ op quiescent : System -> Bool .
+ eq quiescent({ C }) = nextEvent(C) == noEvent and not urgent(C, 0) .
+
+ *** Current time, in seconds
+ op now : System -> Float .
+ eq now({ < clock : Clock | now : T > C }) = float(T) / 1000.0 .
+
+ *** Time (in seconds) when handler H finished with the message with
+ *** the given key (the first time), or -1.0 if it has not yet
+ op handledAt : System HandlerId String -> Float .
+ ceq handledAt({ < H : Handler | log : L > C }, H, K) = float(T) / 1000.0
+  if T := firstEnd(L, K) .
+ eq handledAt(S:System, H, K) = -1.0 [owise] .
+
+ op firstEnd : Log String -> MaybeTime .
+ eq firstEnd(noEvents, K) = noEvent .
+ ceq firstEnd(E | L, K) = earliest(endOf(E), firstEnd(L, K))
+  if key(attrsOf(E)) == v(K) .
+ eq firstEnd(E | L, K) = firstEnd(L, K) [owise] .
 endom
 
 mod PUBSUB-ANALYSIS is
@@ -95,4 +136,9 @@ mod PUBSUB-ANALYSIS is
       processed(handler(0), "a") /\ processed(handler(0), "c") /\
       processed(handler(1), "c") /\
       drained(subscription(0)) /\ drained(subscription(1)) .
+
+ *** Message "c" is handled by both handlers within T ms
+ op cHandledWithin : Nat -> Formula .
+ eq cHandledWithin(T:Nat) = <> (handledBefore(handler(0), "c", T:Nat) /\
+                                handledBefore(handler(1), "c", T:Nat)) .
 endm

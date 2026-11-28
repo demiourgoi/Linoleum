@@ -3,18 +3,24 @@ load pubsub.maude
 *** Scenario
 ***
 *** topic(0) has two subscriptions:
-***  - subscription(0): no backend filter; handler(0) has no client filter
-***    and considers version 2.0 incompatible; two workers.
-***  - subscription(1): backend filter origin = user; handler(1) only
-***    accepts version 3.0 (client filter); one worker.
+***  - subscription(0): no backend filter and no retry policy; handler(0)
+***    has no client filter and considers version 2.0 incompatible; two
+***    workers.
+***  - subscription(1): backend filter origin = user and a retry policy of
+***    10 s to 600 s; handler(1) only accepts version 3.0 (client filter);
+***    one worker.
 ***
 *** Each publication carries an attribute "key" so that properties can
 *** refer to it independently of the messageId assigned by the topic.
+*** Times are in milliseconds; Relé settings use their default values
+*** that is, ACK_DEADLINE = 60 s and max_lease_duration = 1 h.
 
 mod TEST is
  pr PUBSUB-SEMANTICS .
 
- var N : Nat .
+ vars N K : Nat .
+ var  S : Seed .
+ vars PUBS HS : Configuration .
 
  op payload : -> Value .
  eq payload = v("customer_id" |-> v(123)) .
@@ -25,12 +31,12 @@ mod TEST is
 
  ops publisher0 publisher1 : -> Object .
  eq publisher0 = < publisher(0) : Publisher |
-                     outbox : pub(topic(0), payload, attrs("a", "api", "1.0")) ;
-                              pub(topic(0), payload, attrs("b", "api", "2.0")) ;
-                              pub(topic(0), payload, attrs("e", "user", "4.0")) > .
+                     outbox : pub(topic(0), payload, attrs("a", "api", "1.0"), 0) ;
+                              pub(topic(0), payload, attrs("b", "api", "2.0"), 100) ;
+                              pub(topic(0), payload, attrs("e", "user", "4.0"), 200) > .
  eq publisher1 = < publisher(1) : Publisher |
-                     outbox : pub(topic(0), payload, attrs("c", "user", "3.0")) ;
-                              pub(topic(0), corrupt, attrs("d", "user", "3.0")) > .
+                     outbox : pub(topic(0), payload, attrs("c", "user", "3.0"), 50) ;
+                              pub(topic(0), corrupt, attrs("d", "user", "3.0"), 150) > .
 
  op topic0 : -> Object .
  eq topic0 = < topic(0) : Topic | subscriptions : subscription(0) subscription(1),
@@ -38,17 +44,22 @@ mod TEST is
 
  ops subscription0 subscription1 : -> Object .
  eq subscription0 = < subscription(0) : Subscription | backendFilter : noFilter,
+                                                       retryPolicy : noRetryPolicy,
                                                        backlog : noEntries > .
  eq subscription1 = < subscription(1) : Subscription | backendFilter : "origin" = v("user"),
+                                                       retryPolicy : retryPolicy(10000, 600000),
                                                        backlog : noEntries > .
 
  ops handler0 handler1 : -> Object .
  eq handler0 = < handler(0) : Handler | subscription : subscription(0), filter : inherit,
                                         incompatible : "version" = v("2.0"),
+                                        duration : between(100, 2000),
                                         log : noEvents > .
  eq handler1 = < handler(1) : Handler | subscription : subscription(1),
                                         filter : "version" = v("3.0"),
-                                        incompatible : never, log : noEvents > .
+                                        incompatible : never,
+                                        duration : between(50, 500),
+                                        log : noEvents > .
 
  ops workers : -> Configuration .
  eq workers = < worker(0) : Worker | subscription : subscription(0), status : idle >
@@ -56,29 +67,61 @@ mod TEST is
               < worker(2) : Worker | subscription : subscription(1), status : idle > .
 
  op settings : -> Object .
- eq settings = < rele : Rele | filterSubsBy : noFilter, unrecoverableMiddleware : true > .
+ eq settings = < rele : Rele | filterSubsBy : noFilter, unrecoverableMiddleware : true,
+                               ackDeadline : 60000, maxLease : 3600000 > .
 
- *** scenario(N, Pubs): publishers Pubs, at most N faults
- op scenario : Nat Configuration -> Configuration .
- eq scenario(N, PUBS:Configuration) =
-              < env : Env | faults : N, errorWeight : 0.1, expiryWeight : 0.05 >
-              settings
-              PUBS:Configuration
-              topic0
-              subscription0 subscription1
-              handler0 handler1
-              workers .
+ *** scenario(N, S, Pubs): publishers Pubs, at most N faults, seed S
+ op scenario : Nat Seed Configuration -> System .
+ eq scenario(N, S, PUBS) = scenario(N, S, PUBS, handler0 handler1) .
+
+ *** ...and handlers HS
+ op scenario : Nat Seed Configuration Configuration -> System .
+ eq scenario(N, S, PUBS, HS) =
+      { < env : Env | faults : N, errorWeight : 0.1, ackLossWeight : 0.05,
+                      leaseLossWeight : 0.05,
+                      publishLatency : between(5, 50), ackLatency : between(1, 20),
+                      dispatchTime : between(1, 5), seed : S >
+        < clock : Clock | now : 0 >
+        settings
+        PUBS
+        topic0
+        subscription0 subscription1
+        HS
+        workers } .
 
  *** Full scenario: five messages covering every case
- op init : Nat -> Configuration .
- eq init(N) = scenario(N, publisher0 publisher1) .
+ op init : Nat -> System .
+ eq init(N) = scenario(N, fixed, publisher0 publisher1) .
 
  *** Small scenario for model checking with faults: message "a" goes only
  *** to subscription(0), message "c" goes to both subscriptions
- op small : Nat -> Configuration .
- eq small(N) = scenario(N, < publisher(0) : Publisher |
-                              outbox : pub(topic(0), payload, attrs("a", "api", "1.0")) ;
-                                       pub(topic(0), payload, attrs("c", "user", "3.0")) >) .
+ op smallPubs : -> Object .
+ eq smallPubs = < publisher(0) : Publisher |
+                  outbox : pub(topic(0), payload, attrs("a", "api", "1.0"), 0) ;
+                           pub(topic(0), payload, attrs("c", "user", "3.0"), 50) > .
+
+ op small : Nat -> System .
+ eq small(N) = scenario(N, fixed, smallPubs) .
+
+ *** Same scenarios with sampled durations (for simulation)
+ op initSim : Nat Nat -> System .
+ eq initSim(N, K) = scenario(N, seed(K), publisher0 publisher1) .
+
+ op smallSim : Nat Nat -> System .
+ eq smallSim(N, K) = scenario(N, seed(K), smallPubs) .
+
+ *** A handler slower than the ack deadline (60 s): if the lease
+ *** extensions are lost the message is redelivered while being processed
+ op slowHandler0 : -> Object .
+ eq slowHandler0 = < handler(0) : Handler | subscription : subscription(0), filter : inherit,
+                                            incompatible : never,
+                                            duration : between(70000, 90000),
+                                            log : noEvents > .
+
+ op slow : Nat -> System .
+ eq slow(N) = scenario(N, fixed, < publisher(0) : Publisher |
+                                   outbox : pub(topic(0), payload, attrs("a", "api", "1.0"), 0) >,
+                       slowHandler0 handler1) .
 endm
 
-*** Try for instance: rew init(0) .
+*** Try for instance: rew init(0) .  or  rew initSim(0, 1) .

@@ -1,6 +1,6 @@
 // Probability that some message is processed twice
-// (simulations are cut after 200 steps; the small scenario ends much earlier)
-Dup(n) = if s.rval("hasDup(C:Configuration)") then 1.0
-         else if n >= 200 then 0.0 else # Dup(n + 1) fi fi ;
+// (each simulation stops when nothing is pending any more)
+Dup() = if s.rval("hasDup(S:System)") then 1.0
+        else if s.rval("quiescent(S:System)") then 0.0 else # Dup() fi fi ;
 
-eval E[Dup(0)] ;
+eval E[Dup()] ;

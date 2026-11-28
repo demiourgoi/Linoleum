@@ -1,0 +1,12 @@
+// Timing of the scenario (in seconds of simulated time)
+//  - expected time until nothing is pending
+//  - probability that everything is done within 2 seconds
+Drain() = if s.rval("quiescent(S:System)") then s.rval("now(S:System)")
+          else # Drain() fi ;
+
+Within(t) = if s.rval("quiescent(S:System)")
+            then (if s.rval("now(S:System)") <= t then 1.0 else 0.0 fi)
+            else # Within(t) fi ;
+
+eval E[Drain()] ;
+eval E[Within(2.0)] ;

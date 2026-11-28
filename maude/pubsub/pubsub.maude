@@ -2,17 +2,50 @@
 *** as described in https://mercadonarele.readthedocs.io - single semantics.
 ***
 *** The same rules are used for LTL model checking (nondeterministic choice)
-*** and, later, for statistical model checking with umaudemc
-*** with probabilities assigned to rules through their metadata attribute.
-*** Faults are separate, labelled rules that consume a budget from the
-*** environment object, so that the state space stays finite when model
-*** checking.
+*** and for statistical model checking with umaudemc, with probabilities
+*** assigned to rules through their metadata attribute. Faults are separate,
+*** labelled rules that consume a budget from the environment object, so that
+*** the state space stays finite when model checking.
+***
+*** Time (discrete-event style, in milliseconds)
+*** -------------------------------------------
+*** The configuration is wrapped in {_} and contains a clock object with the
+*** current (absolute) time. Everything that happens in the future carries an
+*** absolute timestamp: scheduled messages (M at T), the next publication of a
+*** publisher, the end of the work of a busy worker, and the expiry of leases
+*** and backoffs in the backlogs. The only rule that advances time is [tick],
+*** which jumps to the earliest of those timestamps and is only enabled when
+*** no instantaneous action is pending (publications or completions that are
+*** due, or an idle worker that can pull an available message).
+***
+*** Durations are given as intervals between(Lo, Hi) and drawn with
+*** sample(I, Seed). With the seed `fixed` (used for LTL model checking) the
+*** lower bound is always taken, so time does not add branching; with
+*** seed(N) the value is drawn with Maude's random and the seed advances,
+*** which gives realistic timestamps in simulations.
+***
+*** Behaviour taken from the sources of Relé 1.17.2 and google-cloud-pubsub:
+***  - Relé adds the attribute published_at when publishing.
+***  - Relé's Callback acks undecodable and filtered messages, acks
+***    successfully processed ones, and does neither ack nor nack when the
+***    handler raises (UnrecoverableMiddleWare acks UnrecoverableException).
+***  - Relé does not configure FlowControl, so the client keeps extending the
+***    lease of a message it holds (also after a failure, since there is no
+***    nack) up to max_lease_duration (1 hour by default). Pub/Sub redelivers
+***    it once the last extension expires (ack deadline after the drop).
+***  - With a RetryPolicy, redeliveries after an expired ack deadline wait for
+***    an exponential backoff between minimum_backoff and maximum_backoff.
+***
+*** Faults (each one decided once per message): transient exceptions in the
+*** handler, acks that do not reach Pub/Sub, and lease extensions that do
+*** not reach Pub/Sub (the lease then expires after the ack deadline).
 
 load ../json/json.maude
 
 omod PUBSUB-DATA is
  pr JSON-OPS .
  pr CONVERSION .
+ pr RANDOM .
 
  *** Identifiers
  sorts PublisherId TopicName SubscriptionName WorkerId HandlerId .
@@ -23,7 +56,7 @@ omod PUBSUB-DATA is
  op subscription : Nat -> SubscriptionName [ctor] .
  op worker : Nat -> WorkerId [ctor] .
  op handler : Nat -> HandlerId [ctor] .
- ops rele env : -> Oid [ctor] .
+ ops rele env clock : -> Oid [ctor] .
 
  *** Payload that cannot be decoded as JSON by the worker
  op corrupt : -> Value [ctor] .
@@ -32,7 +65,48 @@ omod PUBSUB-DATA is
  var  F : Filter .
  vars C C' : Cond .
  vars D A MID : Value .
- var  N : Nat .
+ vars N L H T Min Max : Nat .
+
+ ************
+ *** Time ***
+ ************
+
+ *** Durations: interval of milliseconds and how to pick a value in it
+ sorts Interval Seed .
+ op between : Nat Nat -> Interval [ctor] .
+ op fixed : -> Seed [ctor] .
+ op seed : Nat -> Seed [ctor] .
+
+ op sample : Interval Seed -> Nat .
+ eq sample(between(L, H), fixed) = L .
+ eq sample(between(L, H), seed(N)) = L + (random(N) rem (sd(H, L) + 1)) .
+
+ op next : Seed -> Seed .
+ eq next(fixed) = fixed .
+ eq next(seed(N)) = seed(s N) .
+
+ *** Earliest timestamp of a set of pending events (if any)
+ sort MaybeTime .
+ subsort Nat < MaybeTime .
+ op noEvent : -> MaybeTime [ctor] .
+
+ op earliest : MaybeTime MaybeTime -> MaybeTime [comm] .
+ eq earliest(noEvent, M:MaybeTime) = M:MaybeTime .
+ eq earliest(L, H) = min(L, H) .
+
+ *** Retry policy of a subscription (minimum_backoff, maximum_backoff in ms)
+ sort RetryPolicy .
+ op noRetryPolicy : -> RetryPolicy [ctor] .
+ op retryPolicy : Nat Nat -> RetryPolicy [ctor] .
+
+ *** Delay before redelivering a message already delivered N times
+ op backoff : RetryPolicy Nat -> Nat .
+ eq backoff(noRetryPolicy, N) = 0 .
+ eq backoff(retryPolicy(Min, Max), N) = min(Max, Min * (2 ^ sd(N, 1))) .
+
+ *****************
+ *** Messages ***
+ *****************
 
  *** Conditions over message attributes. Filters come from JSON-OPS;
  *** noFilter accepts everything, never accepts nothing and inherit is
@@ -51,10 +125,10 @@ omod PUBSUB-DATA is
  eq effective(inherit, C') = C' .
  eq effective(C, C') = C [owise] .
 
- *** rele.publish(topic, data, **attrs)
+ *** rele.publish(topic, data, **attrs) at the given time
  sorts Publication PubList .
  subsort Publication < PubList .
- op pub : TopicName Value Value -> Publication [ctor] .
+ op pub : TopicName Value Value Nat -> Publication [ctor] .
  op noPubs : -> PubList [ctor] .
  op _;_ : PubList PubList -> PubList [ctor assoc id: noPubs] .
 
@@ -64,11 +138,13 @@ omod PUBSUB-DATA is
  op noSubs : -> SubSet [ctor] .
  op __ : SubSet SubSet -> SubSet [ctor assoc comm id: noSubs] .
 
- *** Message as delivered by Pub/Sub; the messageId is assigned by the topic
- op envelope : Nat Value Value -> JSON .
- eq envelope(N, D, A) = v("message" |-> v(("data" |-> D,
-                                            "messageId" |-> v(string(N, 10)),
-                                            "attributes" |-> A))) .
+ *** Message as delivered by Pub/Sub; the messageId and the publishTime
+ *** are assigned by the topic
+ op envelope : Nat Value Value Nat -> JSON .
+ eq envelope(N, D, A, T) = v("message" |-> v(("data" |-> D,
+                                               "messageId" |-> v(string(N, 10)),
+                                               "publishTime" |-> v(T),
+                                               "attributes" |-> A))) .
 
  op msgId : JSON -> Value .
  eq msgId(J) = J . ("message" . "messageId") .
@@ -79,28 +155,34 @@ omod PUBSUB-DATA is
  op data : JSON -> Value .
  eq data(J) = J . ("message" . "data") .
 
- *** Backlog of a subscription: messages waiting to be acknowledged
+ *** Backlog of a subscription: messages waiting to be acknowledged, with
+ *** the number of times each one has been delivered (delivery_attempt)
+ ***  - available: can be pulled now
+ ***  - waiting(T): redelivery not before T (retry policy backoff)
+ ***  - leased(T): delivered; Pub/Sub redelivers it at T unless acked
  sorts LeaseState Entry Backlog .
  subsort Entry < Backlog .
  op available : -> LeaseState [ctor] .
- op leased : WorkerId -> LeaseState [ctor] .
- op [_,_] : JSON LeaseState -> Entry [ctor] .
+ op waiting : Nat -> LeaseState [ctor] .
+ op leased : Nat -> LeaseState [ctor] .
+ op [_,_,_] : JSON LeaseState Nat -> Entry [ctor] .
  op noEntries : -> Backlog [ctor] .
  op __ : Backlog Backlog -> Backlog [ctor assoc comm id: noEntries] .
 
- *** Worker threads (THREADS_PER_SUBSCRIPTION)
+ *** Worker threads (THREADS_PER_SUBSCRIPTION):
+ *** busy(message, delivery attempt, start time, end time)
  sort WorkerStatus .
  op idle : -> WorkerStatus [ctor] .
- op busy : JSON -> WorkerStatus [ctor] .
+ op busy : JSON Nat Nat Nat -> WorkerStatus [ctor] .
 
  *** What happened when a handler got a message (used by properties and,
- *** later, to produce traces for Linoleum)
+ *** later, to produce traces for Linoleum). Events carry the messageId,
+ *** the attributes, the delivery attempt and the start and end times.
  sorts Event Log .
  subsort Event < Log .
- *** Events carry the messageId and the attributes of the message
- ops processed failed unrecoverable filtered undecodable : Value Value -> Event [ctor] .
+ ops processed failed unrecoverable filtered undecodable
+     : Value Value Nat Nat Nat -> Event [ctor] .
  op noEvents : -> Log [ctor] .
- *** Multiset: ordering will come from timestamps once time is added
  op _|_ : Log Log -> Log [ctor assoc comm id: noEvents] .
 endom
 
@@ -109,24 +191,42 @@ omod PUBSUB-SYNTAX is
 
  class Publisher | outbox : PubList .
  class Topic | subscriptions : SubSet, nextId : Nat .
- *** Pub/Sub subscription (backend_filter_by is applied here)
- class Subscription | backendFilter : Cond, backlog : Backlog .
- *** Relé @sub handler: client-side filter_by and the messages it
- *** considers incompatible (it raises UnrecoverableException on them)
+ *** Pub/Sub subscription (backend_filter_by and retry_policy are set here)
+ class Subscription | backendFilter : Cond, retryPolicy : RetryPolicy,
+                      backlog : Backlog .
+ *** Relé @sub handler: client-side filter_by, the messages it considers
+ *** incompatible (it raises UnrecoverableException on them) and how long
+ *** it takes to run
  class Handler | subscription : SubscriptionName, filter : Cond,
-                 incompatible : Cond, log : Log .
+                 incompatible : Cond, duration : Interval, log : Log .
  class Worker | subscription : SubscriptionName, status : WorkerStatus .
- *** Global Relé settings
- class Rele | filterSubsBy : Cond, unrecoverableMiddleware : Bool .
+ *** Global Relé settings: FILTER_SUBS_BY, UnrecoverableMiddleWare in
+ *** MIDDLEWARE, ACK_DEADLINE and the max_lease_duration of the client
+ *** both in ms
+ class Rele | filterSubsBy : Cond, unrecoverableMiddleware : Bool,
+              ackDeadline : Nat, maxLease : Nat .
  *** Environment: remaining number of faults and the weight of each kind of
- *** fault (used by umaudemc --assign metadata; ignored by modelCheck)
- class Env | faults : Nat, errorWeight : Float, expiryWeight : Float .
+ *** fault (used by umaudemc --assign metadata; ignored by model checking),
+ *** network latencies, time spent by Relé on messages that do not reach
+ *** the handler, and the seed for sampling durations. Each fault is
+ *** decided once per message, competing with the normal behaviour of
+ *** weight 1.0, so its probability is weight / (1 + weight).
+ class Env | faults : Nat, errorWeight : Float, ackLossWeight : Float,
+             leaseLossWeight : Float,
+             publishLatency : Interval, ackLatency : Interval,
+             dispatchTime : Interval, seed : Seed .
+ class Clock | now : Nat .
 
  msg toTopic : TopicName Value Value -> Msg [ctor] .
  msg toSub : SubscriptionName JSON -> Msg [ctor] .
- msg ack : SubscriptionName Value -> Msg [ctor] .
- *** The ack deadline of a lease held by a worker has passed
- msg leaseTimeout : SubscriptionName Value WorkerId -> Msg [ctor] .
+ *** ack(subscription, messageId, delivery attempt being acked)
+ msg ack : SubscriptionName Value Nat -> Msg [ctor] .
+ *** Message that will be received at the given time
+ op _at_ : Msg Nat -> Msg [ctor] .
+
+ *** The whole system, needed to see every pending event when time advances
+ sort System .
+ op {_} : Configuration -> System [ctor] .
 endom
 
 omod PUBSUB-SEMANTICS is
@@ -136,7 +236,7 @@ omod PUBSUB-SEMANTICS is
  var  TN : TopicName .
  var  SN : SubscriptionName .
  var  SS : SubSet .
- vars W W' : WorkerId .
+ var  W : WorkerId .
  var  H : HandlerId .
  var  PL : PubList .
  var  B : Backlog .
@@ -144,10 +244,16 @@ omod PUBSUB-SEMANTICS is
  vars D A MID : Value .
  vars C G I : Cond .
  var  L : Log .
- var  LS : LeaseState .
  var  M : Bool .
- vars N K : Nat .
+ vars N K T T' T0 T1 AD ML : Nat .
  var  R : Float .
+ var  RP : RetryPolicy .
+ vars DI DI' : Interval .
+ var  S : Seed .
+ var  CF : Configuration .
+ var  MS : Msg .
+ var  O : Object .
+ var  LS : LeaseState .
 
  op fanout : SubSet JSON -> Configuration .
  eq fanout(noSubs, J) = none .
@@ -155,183 +261,243 @@ omod PUBSUB-SEMANTICS is
 
  *** Messages filtered by the backend are acknowledged by Pub/Sub itself
  op admit : JSON Cond Backlog -> Backlog .
- eq admit(J, C, B) = if holds(J, C) then B [J, available] else B fi .
+ eq admit(J, C, B) = if holds(J, C) then B [J, available, 0] else B fi .
 
- op remove : Backlog Value -> Backlog .
- ceq remove(B [J, LS], MID) = B if msgId(J) == MID .
- eq remove(B, MID) = B [owise] .
+ *** Ack of a delivery: only the current lease of that delivery is removed;
+ *** acks that arrive after the lease expired are lost
+ op remove : Backlog Value Nat -> Backlog .
+ ceq remove(B [J, leased(T), N], MID, N) = B if msgId(J) == MID .
+ eq remove(B, MID, N) = B [owise] .
 
- *** Only the worker currently holding the lease can lose it
- op expire : Backlog Value WorkerId -> Backlog .
- ceq expire(B [J, leased(W)], MID, W) = B [J, available] if msgId(J) == MID .
- eq expire(B, MID, W) = B [owise] .
+ *** Does Relé call the handler (decodable and accepted by the filter)?
+ op callsHandler : JSON Cond Cond -> Bool .
+ eq callsHandler(J, C, G) = data(J) =/= corrupt and holds(J, effective(C, G)) .
+
+ ********************
+ *** Time advance ***
+ ********************
+
+ *** Scheduled messages are received when their time comes
+ ceq (MS at T) < clock : Clock | now : T' >
+   = MS < clock : Clock | now : T' >
+  if T <= T' .
+
+ *** Expired leases: the message will be redelivered after the backoff
+ ceq < SN : Subscription | retryPolicy : RP, backlog : B [J, leased(T), N] >
+     < clock : Clock | now : T' >
+   = < SN : Subscription | retryPolicy : RP, backlog : B [J, waiting(T + backoff(RP, N)), N] >
+     < clock : Clock | now : T' >
+  if T <= T' .
+
+ ceq < SN : Subscription | backlog : B [J, waiting(T), N] >
+     < clock : Clock | now : T' >
+   = < SN : Subscription | backlog : B [J, available, N] >
+     < clock : Clock | now : T' >
+  if T <= T' .
+
+ *** Earliest pending event
+ op nextEvent : Configuration -> MaybeTime .
+ eq nextEvent(none) = noEvent .
+ eq nextEvent((MS at T) CF) = earliest(T, nextEvent(CF)) .
+ eq nextEvent(< P : Publisher | outbox : pub(TN, D, A, T) ; PL > CF)
+  = earliest(T, nextEvent(CF)) .
+ eq nextEvent(< W : Worker | status : busy(J, N, T0, T1) > CF)
+  = earliest(T1, nextEvent(CF)) .
+ eq nextEvent(< SN : Subscription | backlog : B > CF)
+  = earliest(backlogEvent(B), nextEvent(CF)) .
+ eq nextEvent(O CF) = nextEvent(CF) [owise] .
+ eq nextEvent(MS CF) = nextEvent(CF) [owise] .
+
+ op backlogEvent : Backlog -> MaybeTime .
+ eq backlogEvent(noEntries) = noEvent .
+ eq backlogEvent([J, leased(T), N] B) = earliest(T, backlogEvent(B)) .
+ eq backlogEvent([J, waiting(T), N] B) = earliest(T, backlogEvent(B)) .
+ eq backlogEvent([J, available, N] B) = backlogEvent(B) .
+
+ *** Is some instantaneous action pending at time T?
+ op urgent : Configuration Nat -> Bool .
+ ceq urgent(< P : Publisher | outbox : pub(TN, D, A, T) ; PL > CF, T') = true
+  if T <= T' .
+ ceq urgent(< W : Worker | status : busy(J, N, T0, T1) > CF, T') = true
+  if T1 <= T' .
+ eq urgent(< SN : Subscription | backlog : B [J, available, N] >
+           < W : Worker | subscription : SN, status : idle > CF, T') = true .
+ eq urgent(ack(SN, MID, N) CF, T') = true .
+ eq urgent(CF, T') = false [owise] .
+
+ crl [tick] :
+     { < clock : Clock | now : T > CF }
+  => { < clock : Clock | now : T' > CF }
+  if not urgent(CF, T) /\ T' := nextEvent(CF) /\ T < T' .
 
  ********************
  *** Pub/Sub side ***
  ********************
 
- rl [publish] :
-    < P : Publisher | outbox : pub(TN, D, A) ; PL >
- => < P : Publisher | outbox : PL >
-    toTopic(TN, D, A) .
+ *** Relé adds published_at; the message reaches the topic after the
+ *** publish latency
+ crl [publish] :
+     < P : Publisher | outbox : pub(TN, D, A, T) ; PL >
+     < env : Env | publishLatency : DI, seed : S >
+     < clock : Clock | now : T' >
+  => < P : Publisher | outbox : PL >
+     < env : Env | seed : next(S) >
+     < clock : Clock | >
+     (toTopic(TN, D, add(A, "published_at", v(string(T', 10)))) at (T' + sample(DI, S)))
+  if T <= T' .
 
- *** Internal Pub/Sub steps are instantaneous (equations); losses in
- *** transit are modelled as variants of the rule that sends the message.
+ *** Internal Pub/Sub steps are instantaneous (equations)
  eq toTopic(TN, D, A)
     < TN : Topic | subscriptions : SS, nextId : N >
+    < clock : Clock | now : T >
   = < TN : Topic | subscriptions : SS, nextId : s N >
-    fanout(SS, envelope(N, D, A)) .
+    < clock : Clock | >
+    fanout(SS, envelope(N, D, A, T)) .
 
  eq toSub(SN, J)
     < SN : Subscription | backendFilter : C, backlog : B >
   = < SN : Subscription | backendFilter : C, backlog : admit(J, C, B) > .
 
  *** Any idle worker of the subscription can pull any available message:
- *** Pub/Sub guarantees neither order nor which worker gets it
+ *** Pub/Sub guarantees neither order nor which worker gets it. The client
+ *** keeps the lease alive for maxLease, after which Pub/Sub redelivers it
+ *** once the last extension (ackDeadline) expires.
  rl [pull] :
-    < SN : Subscription | backlog : B [J, available] >
+    < SN : Subscription | backlog : B [J, available, N] >
     < W : Worker | subscription : SN, status : idle >
- => < SN : Subscription | backlog : B [J, leased(W)] >
-    < W : Worker | status : busy(J) > .
+    < H : Handler | subscription : SN, filter : C, duration : DI >
+    < rele : Rele | filterSubsBy : G, ackDeadline : AD, maxLease : ML >
+    < env : Env | dispatchTime : DI', seed : S >
+    < clock : Clock | now : T >
+ => < SN : Subscription | backlog : B [J, leased(T + ML + AD), s N] >
+    < W : Worker | status : busy(J, s N, T,
+                                 T + sample(if callsHandler(J, C, G) then DI else DI' fi, S)) >
+    < H : Handler | >
+    < rele : Rele | >
+    < env : Env | seed : next(S) >
+    < clock : Clock | > .
 
- eq ack(SN, MID)
+ rl [ack] :
+    ack(SN, MID, N)
     < SN : Subscription | backlog : B >
-  = < SN : Subscription | backlog : remove(B, MID) > .
-
- eq leaseTimeout(SN, MID, W)
-    < SN : Subscription | backlog : B >
-  = < SN : Subscription | backlog : expire(B, MID, W) > .
+ => < SN : Subscription | backlog : remove(B, MID, N) > .
 
  *****************************************
  *** Relé side (rele.subscription.Callback)
  *****************************************
 
+ *** Sending an ack: it reaches Pub/Sub after the ack latency
+ op sendAck : SubscriptionName JSON Nat Nat Interval Seed -> Msg .
+ eq sendAck(SN, J, N, T, DI, S) = ack(SN, msgId(J), N) at (T + sample(DI, S)) .
+
  *** json.loads fails: the message is acked and lost
  crl [undecodable] :
-     < W : Worker | subscription : SN, status : busy(J) >
+     < W : Worker | subscription : SN, status : busy(J, N, T0, T1) >
      < H : Handler | subscription : SN, log : L >
+     < env : Env | ackLatency : DI, seed : S >
+     < clock : Clock | now : T >
   => < W : Worker | status : idle >
-     < H : Handler | log : L | undecodable(msgId(J), attributes(J)) >
-     ack(SN, msgId(J))
-  if data(J) == corrupt .
+     < H : Handler | log : L | undecodable(msgId(J), attributes(J), N, T0, T) >
+     < env : Env | seed : next(S) >
+     < clock : Clock | >
+     sendAck(SN, J, N, T, DI, S)
+  if T1 <= T /\ data(J) == corrupt .
 
  *** filter_by (or FILTER_SUBS_BY) returns False: the handler is not
  *** called, returns None and the message is acked
  crl [client-filtered] :
-     < W : Worker | subscription : SN, status : busy(J) >
+     < W : Worker | subscription : SN, status : busy(J, N, T0, T1) >
      < H : Handler | subscription : SN, filter : C, log : L >
      < rele : Rele | filterSubsBy : G >
+     < env : Env | ackLatency : DI, seed : S >
+     < clock : Clock | now : T >
   => < W : Worker | status : idle >
-     < H : Handler | log : L | filtered(msgId(J), attributes(J)) >
+     < H : Handler | log : L | filtered(msgId(J), attributes(J), N, T0, T) >
      < rele : Rele | >
-     ack(SN, msgId(J))
-  if data(J) =/= corrupt /\ not holds(J, effective(C, G)) .
+     < env : Env | seed : next(S) >
+     < clock : Clock | >
+     sendAck(SN, J, N, T, DI, S)
+  if T1 <= T /\ data(J) =/= corrupt /\ not holds(J, effective(C, G)) .
 
  crl [handler-ok] :
-     < W : Worker | subscription : SN, status : busy(J) >
+     < W : Worker | subscription : SN, status : busy(J, N, T0, T1) >
      < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
      < rele : Rele | filterSubsBy : G >
+     < env : Env | ackLatency : DI, seed : S >
+     < clock : Clock | now : T >
   => < W : Worker | status : idle >
-     < H : Handler | log : L | processed(msgId(J), attributes(J)) >
+     < H : Handler | log : L | processed(msgId(J), attributes(J), N, T0, T) >
      < rele : Rele | >
-     ack(SN, msgId(J))
-  if data(J) =/= corrupt /\ holds(J, effective(C, G)) /\ not holds(J, I) .
+     < env : Env | seed : next(S) >
+     < clock : Clock | >
+     sendAck(SN, J, N, T, DI, S)
+  if T1 <= T /\ callsHandler(J, C, G) /\ not holds(J, I) .
 
  *** UnrecoverableException: acked only if UnrecoverableMiddleWare is
- *** installed; otherwise it is an ordinary exception and the message will
- *** be redelivered when the lease expires
+ *** installed; otherwise it is an ordinary exception: no ack, no nack, so
+ *** the message is held until its lease expires
  crl [handler-unrecoverable] :
-     < W : Worker | subscription : SN, status : busy(J) >
+     < W : Worker | subscription : SN, status : busy(J, N, T0, T1) >
      < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
      < rele : Rele | filterSubsBy : G, unrecoverableMiddleware : M >
+     < env : Env | ackLatency : DI, seed : S >
+     < clock : Clock | now : T >
   => < W : Worker | status : idle >
-     < H : Handler | log : L | unrecoverable(msgId(J), attributes(J)) >
+     < H : Handler | log : L | unrecoverable(msgId(J), attributes(J), N, T0, T) >
      < rele : Rele | >
-     if M then ack(SN, msgId(J)) else leaseTimeout(SN, msgId(J), W) fi
-  if data(J) =/= corrupt /\ holds(J, effective(C, G)) /\ holds(J, I) .
+     < env : Env | seed : next(S) >
+     < clock : Clock | >
+     (if M then sendAck(SN, J, N, T, DI, S) else none fi)
+  if T1 <= T /\ callsHandler(J, C, G) /\ holds(J, I) .
 
  **************
  *** Faults ***
  **************
 
- *** Transient exception in the handler: no ack, so the lease expires
+ *** Transient exception in the handler: no ack, no nack; the message is
+ *** held until its lease expires
  crl [handler-error] :
      < env : Env | faults : s K, errorWeight : R >
-     < W : Worker | subscription : SN, status : busy(J) >
+     < W : Worker | subscription : SN, status : busy(J, N, T0, T1) >
      < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
      < rele : Rele | filterSubsBy : G >
+     < clock : Clock | now : T >
   => < env : Env | faults : K >
      < W : Worker | status : idle >
-     < H : Handler | log : L | failed(msgId(J), attributes(J)) >
+     < H : Handler | log : L | failed(msgId(J), attributes(J), N, T0, T) >
      < rele : Rele | >
-     leaseTimeout(SN, msgId(J), W)
-  if data(J) =/= corrupt /\ holds(J, effective(C, G)) /\ not holds(J, I)
+     < clock : Clock | >
+  if T1 <= T /\ callsHandler(J, C, G) /\ not holds(J, I)
   [metadata "R"] .
 
- *** The ack deadline passes before the ack arrives (slow handler or slow
- *** ack): the message becomes available again and may be duplicated
- rl [premature-expiry] :
-    < env : Env | faults : s K, expiryWeight : R >
-    < SN : Subscription | backlog : B [J, leased(W)] >
+ *** The ack does not reach Pub/Sub (acks are best effort without exactly
+ *** once delivery): the message stays leased until its lease expires and
+ *** is then redelivered, so it is processed twice
+ rl [ack-lost] :
+    < env : Env | faults : s K, ackLossWeight : R >
+    ack(SN, MID, N)
  => < env : Env | faults : K >
-    < SN : Subscription | backlog : B [J, available] >
+    [metadata "R"] .
+
+ *** The lease extensions of the client do not reach Pub/Sub: the lease
+ *** expires ackDeadline after the delivery even if the client still holds
+ *** the message, which is then redelivered (a duplicate if the handler
+ *** takes longer than the ack deadline)
+ rl [pull-lease-lost] :
+    < SN : Subscription | backlog : B [J, available, N] >
+    < W : Worker | subscription : SN, status : idle >
+    < H : Handler | subscription : SN, filter : C, duration : DI >
+    < rele : Rele | filterSubsBy : G, ackDeadline : AD >
+    < env : Env | faults : s K, leaseLossWeight : R, dispatchTime : DI', seed : S >
+    < clock : Clock | now : T >
+ => < SN : Subscription | backlog : B [J, leased(T + AD), s N] >
+    < W : Worker | status : busy(J, s N, T,
+                                 T + sample(if callsHandler(J, C, G) then DI else DI' fi, S)) >
+    < H : Handler | >
+    < rele : Rele | >
+    < env : Env | faults : K, seed : next(S) >
+    < clock : Clock | >
     [metadata "R"] .
 endom
 
 eof
-
-Notas de referencia (Pub/Sub)
-
-Publisher
-
-Función: Enviar mensajes al topic.
-Atributos clave:
-
-* topic_name	Nombre del topic al que publica.	"pedidos-nuevos"
-* message	Contenido del mensaje (JSON o string).	{"id_pedido": 123, "total": 59.99}
-* message_id	ID único generado por Pub/Sub.	"msg-7e3a1c"
-* attributes	Metadatos en clave-valor para filtrado.	{"region": "EU", "canal": "web"}
-* ordering_key (opcional)	Garantiza orden de mensajes con la misma clave.	"cliente_567"
-* publish_time	Marca de tiempo de publicación.	2025-10-10T16:32:00Z
-* retry_policy (opcional)	Configura reintentos automáticos.	maxRetryDuration=600s
-
-Topic
-
-Función: Canal intermedio que recibe los mensajes y los distribuye a suscripciones.
-Atributos clave:
-
-Atributo	Descripción	Ejemplo / Detalle
-* name	Identificador único del topic.	"projects/mi-proyecto/topics/pedidos-nuevos"
-* message_storage_policy	Regiones permitidas para almacenar mensajes.	{"allowedPersistenceRegions": ["europe-west1"]}
-* labels	Etiquetas para organización y facturación.	{"entorno": "producción"}
-* kms_key_name (opcional)	Clave KMS para cifrado del tema.	"projects/.../cryptoKeys/..."
-* retention_duration	Tiempo de retención de mensajes sin confirmar.
-
-Subscription
-
-Función: Conexión entre un topic y un subscriber.
-Atributos clave:
-
-Atributo	Descripción	Ejemplo / Detalle
-* name	Nombre único de la suscripción.	"subs-pedidos-inventario"
-* topic	Nombre del topic asociado.	"pedidos-nuevos"
-ack_deadline_seconds	Tiempo para confirmar (ACK) el mensaje antes del reintento.	10 – 600 s
-push_config (si PUSH)	Endpoint HTTP donde Pub/Sub envía mensajes.	"https://miapi.com/webhook"
-retry_policy	Retrasos entre reintentos de entrega.	minBackoff=10s, maxBackoff=600s
-filter (opcional)	Solo recibe mensajes que cumplan condiciones.	"attributes.region='EU'"
-dead_letter_policy (opcional)	Envía mensajes fallidos a otro topic.	"dead-letter-topic"
-expiration_policy	Cuándo eliminar suscripciones inactivas.	never o 31 días
-
-Subscriber
-
-Función: Consume mensajes de una suscripción (por push o pull).
-Atributos clave:
-
-Atributo	Descripción	Ejemplo / Detalle
-subscriber_id	Identificador del consumidor.	"svc-pagos"
-mode	Modo de entrega: PUSH o PULL.	"PUSH"
-endpoint (si PUSH)	URL donde recibe los mensajes.	"https://api.miempresa.com/pagos"
-ack_mode	Define si reconoce automáticamente o manualmente.	"manual"
-concurrency	Número de hilos o workers concurrentes.	5
-error_handling	Estrategia ante fallos.	"reintentar / descartar / DLQ"
-logging	Nivel de registro.	"info", "debug", etc.
