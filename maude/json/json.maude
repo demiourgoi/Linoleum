@@ -63,6 +63,7 @@ fmod JSON-OPS is
  var  J : JSON .
  var  JL : JL .
  var  I : Int .
+ var  B : Bool .
 
  op _._ : JSON Access ~> Value .
  ceq v(MSV) . S = V
@@ -229,26 +230,60 @@ fmod JSON-OPS is
  ceq print*(V LV) = print(V) + ", " + print*(LV)
   if LV =/= nil .
 
+ --- Values are printed as valid JSON: strings (and keys) are escaped,
+ --- dates become ISO 8601 strings ("YYYY-MM-DD") and floats without a
+ --- JSON representation (infinities) become null
  op print : Value -> String .
+ eq print(null) = "null" .
  eq print(v(MSV)) = "{" + print(MSV) + "}" .
- eq print(v(DATE)) = print(DATE) .
- eq print(v(S)) = "\"" + S + "\"" .
+ eq print(v(DATE)) = quote(print(DATE)) .
+ eq print(v(S)) = quote(S) .
  eq print(v(LV)) = "[" + print*(LV) + "]" .
- eq print(v(F)) = string(F) .
+ eq print(v(B)) = print(B) .
+ eq print(v(F)) = if F == Infinity or F == -Infinity then "null" else string(F) fi .
  eq print(v(I)) = string(I, 10) .
 
  op print : Map{String, Value} -> String .
  eq print(empty) = "" .
- ceq print((S |-> V, MSV)) = "\"" + S + "\"" + " : " + print(V) + ", " + print(MSV)
+ ceq print((S |-> V, MSV)) = quote(S) + " : " + print(V) + ", " + print(MSV)
   if MSV =/= empty .
- eq print(S |-> V) = "\"" + S + "\"" + " : " + print(V) .
+ eq print(S |-> V) = quote(S) + " : " + print(V) .
 
  op print : Date -> String .
- eq print(date(D, M, Y)) = string(Y, 10) + "-" + string(M, 10) + "-" + string(D, 10) .
+ eq print(date(D, M, Y)) = pad(Y, 4) + "-" + pad(M, 2) + "-" + pad(D, 2) .
 
  op print : Bool -> String .
  eq print(true) = "true" .
  eq print(false) = "false" .
+
+ --- JSON string literal: quotes, backslashes and control characters are
+ --- escaped; any other character (including UTF-8 bytes) is kept as is
+ op quote : String -> String .
+ eq quote(S) = "\"" + escape(S) + "\"" .
+
+ op escape : String -> String .
+ eq escape("") = "" .
+ ceq escape(S) = escapeChar(substr(S, 0, 1)) + escape(substr(S, 1, length(S)))
+  if S =/= "" .
+
+ op escapeChar : String -> String .
+ ceq escapeChar(S) = (if S == "\"" then "\\\""
+                     else if S == "\\" then "\\\\"
+                     else if N == 8 then "\\b"
+                     else if N == 9 then "\\t"
+                     else if N == 10 then "\\n"
+                     else if N == 12 then "\\f"
+                     else if N == 13 then "\\r"
+                     else if N < 32 then "\\u" + pad(string(N, 16), 4)
+                     else S fi fi fi fi fi fi fi fi)
+  if N := ascii(S) .
+
+ --- Left padding with zeros up to the given width
+ op pad : Nat Nat -> String .
+ eq pad(N, N') = pad(string(N, 10), N') .
+
+ op pad : String Nat -> String .
+ eq pad(S, N) = if length(S) < N then pad("0" + S, N) else S fi .
 endfm
 
 view JSON from TRIV to JSON is

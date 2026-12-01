@@ -1,0 +1,42 @@
+--- Tests of print (JSON-OPS): every reduction must give true.
+--- Run with: maude -no-banner json_print_test.maude
+--- (expected outputs are written as Maude strings, so \" is a quote and
+--- \\ a backslash in the printed JSON)
+
+load json.maude
+
+--- Scalars
+red print(null) == "null" .
+red print(v(true)) == "true" .
+red print(v(false)) == "false" .
+red print(v(0)) == "0" .
+red print(v(-3)) == "-3" .
+red print(v(1.5)) == "1.5" .
+red print(v(Infinity)) == "null" .
+red print(v(-Infinity)) == "null" .
+
+--- Strings are escaped
+red print(v("hola")) == "\"hola\"" .
+red print(v("")) == "\"\"" .
+red print(v("di \"hola\"")) == "\"di \\\"hola\\\"\"" .
+red print(v("a\\b")) == "\"a\\\\b\"" .
+red print(v("l1\nl2\tt")) == "\"l1\\nl2\\tt\"" .
+red print(v("cr\r")) == "\"cr\\r\"" .
+red print(v(char(1))) == "\"\\u0001\"" .
+red print(v(char(31))) == "\"\\u001f\"" .
+red print(v("año")) == "\"año\"" .
+
+--- Dates are ISO 8601 strings
+red print(v(date(5, 1, 2026))) == "\"2026-01-05\"" .
+red print(v(date(31, 12, 999))) == "\"0999-12-31\"" .
+
+--- Lists and objects (keys are escaped too)
+red print(v(nil)) == "[]" .
+red print(v(v(1) v("x") v(true) null)) == "[1, \"x\", true, null]" .
+red print(v((empty).Map{String, Value})) == "{}" .
+red print(v("k" |-> v(1))) == "{\"k\" : 1}" .
+red print(v("k\"" |-> v("v\n"))) == "{\"k\\\"\" : \"v\\n\"}" .
+red print(v("o" |-> v("p" |-> v(v(1) v(2))))) == "{\"o\" : {\"p\" : [1, 2]}}" .
+
+--- JSON lines
+red print*(v("a" |-> v(1)) $ v("b" |-> v(2))) == "{\"a\" : 1}\n{\"b\" : 2}\n" .
