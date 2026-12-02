@@ -4,11 +4,11 @@ load pubsub.maude
 ***
 *** topic(0) has two subscriptions:
 ***  - subscription(0): no backend filter and no retry policy; handler(0)
-***    has no client filter and considers version 2.0 incompatible; two
-***    workers.
+***    has no client filter and considers version 2.0 incompatible; one
+***    client (worker process) with two threads.
 ***  - subscription(1): backend filter origin = user and a retry policy of
 ***    10 s to 600 s; handler(1) only accepts version 3.0 (client filter);
-***    one worker.
+***    one client with one thread.
 ***
 *** Each publication carries an attribute "key" so that properties can
 *** refer to it independently of the messageId assigned by the topic.
@@ -61,10 +61,16 @@ mod TEST is
                                         duration : between(50, 500),
                                         log : noEvents > .
 
- ops workers : -> Configuration .
- eq workers = < worker(0) : Worker | subscription : subscription(0), status : idle >
-              < worker(1) : Worker | subscription : subscription(0), status : idle >
-              < worker(2) : Worker | subscription : subscription(1), status : idle > .
+ *** One worker process (subscriber client) per subscription, with the
+ *** default flow control (1000 messages); its threads are the workers
+ ops clients workers : -> Configuration .
+ eq clients = < client(0) : Client | subscription : subscription(0), queue : noHeld,
+                                     maxMessages : 1000, inFlight : 0, drops : noDrops >
+              < client(1) : Client | subscription : subscription(1), queue : noHeld,
+                                     maxMessages : 1000, inFlight : 0, drops : noDrops > .
+ eq workers = < worker(0) : Worker | client : client(0), status : idle >
+              < worker(1) : Worker | client : client(0), status : idle >
+              < worker(2) : Worker | client : client(1), status : idle > .
 
  op settings : -> Object .
  eq settings = < rele : Rele | filterSubsBy : noFilter, unrecoverableMiddleware : true,
@@ -87,7 +93,7 @@ mod TEST is
         topic0
         subscription0 subscription1
         HS
-        workers } .
+        clients workers } .
 
  *** Full scenario: five messages covering every case
  op init : Nat -> System .

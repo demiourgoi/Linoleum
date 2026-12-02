@@ -48,12 +48,13 @@ omod PUBSUB-DATA is
  pr RANDOM .
 
  *** Identifiers
- sorts PublisherId TopicName SubscriptionName WorkerId HandlerId .
- subsorts PublisherId TopicName SubscriptionName WorkerId HandlerId < Oid .
+ sorts PublisherId TopicName SubscriptionName ClientId WorkerId HandlerId .
+ subsorts PublisherId TopicName SubscriptionName ClientId WorkerId HandlerId < Oid .
 
  op publisher : Nat -> PublisherId [ctor] .
  op topic : Nat -> TopicName [ctor] .
  op subscription : Nat -> SubscriptionName [ctor] .
+ op client : Nat -> ClientId [ctor] .
  op worker : Nat -> WorkerId [ctor] .
  op handler : Nat -> HandlerId [ctor] .
  ops rele env clock : -> Oid [ctor] .
@@ -169,11 +170,27 @@ omod PUBSUB-DATA is
  op noEntries : -> Backlog [ctor] .
  op __ : Backlog Backlog -> Backlog [ctor assoc comm id: noEntries] .
 
- *** Worker threads (THREADS_PER_SUBSCRIPTION):
- *** busy(message, delivery attempt, start time, end time)
+ *** Messages received by a client and waiting for a thread:
+ *** held(message, delivery attempt, time of arrival at the client)
+ sorts Held HeldQueue .
+ subsort Held < HeldQueue .
+ op held : JSON Nat Nat -> Held [ctor] .
+ op noHeld : -> HeldQueue [ctor] .
+ op _;_ : HeldQueue HeldQueue -> HeldQueue [ctor assoc id: noHeld] .
+
+ *** Times at which the client will drop (stop leasing) messages whose
+ *** handler failed: they occupy flow control until then
+ sorts Drop DropSet .
+ subsort Drop < DropSet .
+ op drop : Nat -> Drop [ctor] .
+ op noDrops : -> DropSet [ctor] .
+ op __ : DropSet DropSet -> DropSet [ctor assoc comm id: noDrops] .
+
+ *** Threads of a client (THREADS_PER_SUBSCRIPTION):
+ *** busy(message, delivery attempt, arrival at the client, start, end)
  sort WorkerStatus .
  op idle : -> WorkerStatus [ctor] .
- op busy : JSON Nat Nat Nat -> WorkerStatus [ctor] .
+ op busy : JSON Nat Nat Nat Nat -> WorkerStatus [ctor] .
 
  *** What happened when a handler got a message (used by properties and,
  *** later, to produce traces for Linoleum). Events carry the messageId,
@@ -199,7 +216,15 @@ omod PUBSUB-SYNTAX is
  *** it takes to run
  class Handler | subscription : SubscriptionName, filter : Cond,
                  incompatible : Cond, duration : Interval, log : Log .
- class Worker | subscription : SubscriptionName, status : WorkerStatus .
+ *** Subscriber client of a worker process (google-cloud-pubsub streaming
+ *** pull): it accepts messages as long as it leases fewer than maxMessages,
+ *** that is FlowControl.max_messages, 1000 by default, not configurable in Relé;
+ *** leases them from their arrival, and queues them until a thread is
+ *** free. A message stops counting when its ack is sent or, if the handler
+ *** failed, when the client drops it after max_lease_duration.
+ class Client | subscription : SubscriptionName, queue : HeldQueue,
+                maxMessages : Nat, inFlight : Nat, drops : DropSet .
+ class Worker | client : ClientId, status : WorkerStatus .
  *** Global Relé settings: FILTER_SUBS_BY, UnrecoverableMiddleWare in
  *** MIDDLEWARE, ACK_DEADLINE and the max_lease_duration of the client
  *** both in ms
@@ -237,6 +262,10 @@ omod PUBSUB-SEMANTICS is
  var  SN : SubscriptionName .
  var  SS : SubSet .
  var  W : WorkerId .
+ var  CL : ClientId .
+ var  HQ : HeldQueue .
+ var  DR : DropSet .
+ vars IF MM TR : Nat .
  var  H : HandlerId .
  var  PL : PubList .
  var  B : Backlog .
@@ -295,18 +324,31 @@ omod PUBSUB-SEMANTICS is
      < clock : Clock | now : T' >
   if T <= T' .
 
+ *** The client stops leasing a failed message after max_lease_duration
+ ceq < CL : Client | inFlight : s IF, drops : DR drop(T) >
+     < clock : Clock | now : T' >
+   = < CL : Client | inFlight : IF, drops : DR >
+     < clock : Clock | now : T' >
+  if T <= T' .
+
  *** Earliest pending event
  op nextEvent : Configuration -> MaybeTime .
  eq nextEvent(none) = noEvent .
  eq nextEvent((MS at T) CF) = earliest(T, nextEvent(CF)) .
  eq nextEvent(< P : Publisher | outbox : pub(TN, D, A, T) ; PL > CF)
   = earliest(T, nextEvent(CF)) .
- eq nextEvent(< W : Worker | status : busy(J, N, T0, T1) > CF)
+ eq nextEvent(< W : Worker | status : busy(J, N, TR, T0, T1) > CF)
   = earliest(T1, nextEvent(CF)) .
+ eq nextEvent(< CL : Client | drops : DR > CF)
+  = earliest(dropsEvent(DR), nextEvent(CF)) .
  eq nextEvent(< SN : Subscription | backlog : B > CF)
   = earliest(backlogEvent(B), nextEvent(CF)) .
  eq nextEvent(O CF) = nextEvent(CF) [owise] .
  eq nextEvent(MS CF) = nextEvent(CF) [owise] .
+
+ op dropsEvent : DropSet -> MaybeTime .
+ eq dropsEvent(noDrops) = noEvent .
+ eq dropsEvent(drop(T) DR) = earliest(T, dropsEvent(DR)) .
 
  op backlogEvent : Backlog -> MaybeTime .
  eq backlogEvent(noEntries) = noEvent .
@@ -318,10 +360,16 @@ omod PUBSUB-SEMANTICS is
  op urgent : Configuration Nat -> Bool .
  ceq urgent(< P : Publisher | outbox : pub(TN, D, A, T) ; PL > CF, T') = true
   if T <= T' .
- ceq urgent(< W : Worker | status : busy(J, N, T0, T1) > CF, T') = true
+ ceq urgent(< W : Worker | status : busy(J, N, TR, T0, T1) > CF, T') = true
   if T1 <= T' .
- eq urgent(< SN : Subscription | backlog : B [J, available, N] >
-           < W : Worker | subscription : SN, status : idle > CF, T') = true .
+ *** Pub/Sub delivers available messages to clients with room for them
+ ceq urgent(< SN : Subscription | backlog : B [J, available, N] >
+            < CL : Client | subscription : SN, inFlight : IF, maxMessages : MM > CF, T')
+   = true
+  if IF < MM .
+ *** Queued messages are run as soon as a thread of the client is free
+ eq urgent(< CL : Client | queue : held(J, N, TR) ; HQ >
+           < W : Worker | client : CL, status : idle > CF, T') = true .
  eq urgent(ack(SN, MID, N) CF, T') = true .
  eq urgent(CF, T') = false [owise] .
 
@@ -358,19 +406,33 @@ omod PUBSUB-SEMANTICS is
     < SN : Subscription | backendFilter : C, backlog : B >
   = < SN : Subscription | backendFilter : C, backlog : admit(J, C, B) > .
 
- *** Any idle worker of the subscription can pull any available message:
- *** Pub/Sub guarantees neither order nor which worker gets it. The client
- *** keeps the lease alive for maxLease, after which Pub/Sub redelivers it
- *** once the last extension (ackDeadline) expires.
- rl [pull] :
-    < SN : Subscription | backlog : B [J, available, N] >
-    < W : Worker | subscription : SN, status : idle >
+ *** Pub/Sub delivers any available message to any client of the
+ *** subscription with room for it (it guarantees neither order nor which
+ *** client gets it). The lease starts on arrival: the client keeps it
+ *** alive for maxLease, after which Pub/Sub redelivers the message once
+ *** the last extension (ackDeadline) expires. Time spent waiting in the
+ *** client queue counts.
+ crl [pull] :
+     < SN : Subscription | backlog : B [J, available, N] >
+     < CL : Client | subscription : SN, queue : HQ, maxMessages : MM, inFlight : IF >
+     < rele : Rele | ackDeadline : AD, maxLease : ML >
+     < clock : Clock | now : T >
+  => < SN : Subscription | backlog : B [J, leased(T + ML + AD), s N] >
+     < CL : Client | queue : HQ ; held(J, s N, T), inFlight : s IF >
+     < rele : Rele | >
+     < clock : Clock | >
+  if IF < MM .
+
+ *** A free thread of the client runs the first queued message
+ rl [dispatch] :
+    < CL : Client | subscription : SN, queue : held(J, N, TR) ; HQ >
+    < W : Worker | client : CL, status : idle >
     < H : Handler | subscription : SN, filter : C, duration : DI >
-    < rele : Rele | filterSubsBy : G, ackDeadline : AD, maxLease : ML >
+    < rele : Rele | filterSubsBy : G >
     < env : Env | dispatchTime : DI', seed : S >
     < clock : Clock | now : T >
- => < SN : Subscription | backlog : B [J, leased(T + ML + AD), s N] >
-    < W : Worker | status : busy(J, s N, T,
+ => < CL : Client | queue : HQ >
+    < W : Worker | status : busy(J, N, TR, T,
                                  T + sample(if callsHandler(J, C, G) then DI else DI' fi, S)) >
     < H : Handler | >
     < rele : Rele | >
@@ -392,11 +454,13 @@ omod PUBSUB-SEMANTICS is
 
  *** json.loads fails: the message is acked and lost
  crl [undecodable] :
-     < W : Worker | subscription : SN, status : busy(J, N, T0, T1) >
+     < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
+     < CL : Client | subscription : SN, inFlight : s IF >
      < H : Handler | subscription : SN, log : L >
      < env : Env | ackLatency : DI, seed : S >
      < clock : Clock | now : T >
   => < W : Worker | status : idle >
+     < CL : Client | inFlight : IF >
      < H : Handler | log : L | undecodable(msgId(J), attributes(J), N, T0, T) >
      < env : Env | seed : next(S) >
      < clock : Clock | >
@@ -406,12 +470,14 @@ omod PUBSUB-SEMANTICS is
  *** filter_by (or FILTER_SUBS_BY) returns False: the handler is not
  *** called, returns None and the message is acked
  crl [client-filtered] :
-     < W : Worker | subscription : SN, status : busy(J, N, T0, T1) >
+     < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
+     < CL : Client | subscription : SN, inFlight : s IF >
      < H : Handler | subscription : SN, filter : C, log : L >
      < rele : Rele | filterSubsBy : G >
      < env : Env | ackLatency : DI, seed : S >
      < clock : Clock | now : T >
   => < W : Worker | status : idle >
+     < CL : Client | inFlight : IF >
      < H : Handler | log : L | filtered(msgId(J), attributes(J), N, T0, T) >
      < rele : Rele | >
      < env : Env | seed : next(S) >
@@ -420,12 +486,14 @@ omod PUBSUB-SEMANTICS is
   if T1 <= T /\ data(J) =/= corrupt /\ not holds(J, effective(C, G)) .
 
  crl [handler-ok] :
-     < W : Worker | subscription : SN, status : busy(J, N, T0, T1) >
+     < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
+     < CL : Client | subscription : SN, inFlight : s IF >
      < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
      < rele : Rele | filterSubsBy : G >
      < env : Env | ackLatency : DI, seed : S >
      < clock : Clock | now : T >
   => < W : Worker | status : idle >
+     < CL : Client | inFlight : IF >
      < H : Handler | log : L | processed(msgId(J), attributes(J), N, T0, T) >
      < rele : Rele | >
      < env : Env | seed : next(S) >
@@ -437,12 +505,15 @@ omod PUBSUB-SEMANTICS is
  *** installed; otherwise it is an ordinary exception: no ack, no nack, so
  *** the message is held until its lease expires
  crl [handler-unrecoverable] :
-     < W : Worker | subscription : SN, status : busy(J, N, T0, T1) >
+     < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
+     < CL : Client | subscription : SN, inFlight : s IF, drops : DR >
      < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
-     < rele : Rele | filterSubsBy : G, unrecoverableMiddleware : M >
+     < rele : Rele | filterSubsBy : G, unrecoverableMiddleware : M, maxLease : ML >
      < env : Env | ackLatency : DI, seed : S >
      < clock : Clock | now : T >
   => < W : Worker | status : idle >
+     < CL : Client | inFlight : (if M then IF else s IF fi),
+                     drops : (if M then DR else DR drop(TR + ML) fi) >
      < H : Handler | log : L | unrecoverable(msgId(J), attributes(J), N, T0, T) >
      < rele : Rele | >
      < env : Env | seed : next(S) >
@@ -458,12 +529,14 @@ omod PUBSUB-SEMANTICS is
  *** held until its lease expires
  crl [handler-error] :
      < env : Env | faults : s K, errorWeight : R >
-     < W : Worker | subscription : SN, status : busy(J, N, T0, T1) >
+     < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
+     < CL : Client | subscription : SN, drops : DR >
      < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
-     < rele : Rele | filterSubsBy : G >
+     < rele : Rele | filterSubsBy : G, maxLease : ML >
      < clock : Clock | now : T >
   => < env : Env | faults : K >
      < W : Worker | status : idle >
+     < CL : Client | drops : DR drop(TR + ML) >
      < H : Handler | log : L | failed(msgId(J), attributes(J), N, T0, T) >
      < rele : Rele | >
      < clock : Clock | >
@@ -481,23 +554,21 @@ omod PUBSUB-SEMANTICS is
 
  *** The lease extensions of the client do not reach Pub/Sub: the lease
  *** expires ackDeadline after the delivery even if the client still holds
- *** the message, which is then redelivered (a duplicate if the handler
- *** takes longer than the ack deadline)
- rl [pull-lease-lost] :
-    < SN : Subscription | backlog : B [J, available, N] >
-    < W : Worker | subscription : SN, status : idle >
-    < H : Handler | subscription : SN, filter : C, duration : DI >
-    < rele : Rele | filterSubsBy : G, ackDeadline : AD >
-    < env : Env | faults : s K, leaseLossWeight : R, dispatchTime : DI', seed : S >
-    < clock : Clock | now : T >
- => < SN : Subscription | backlog : B [J, leased(T + AD), s N] >
-    < W : Worker | status : busy(J, s N, T,
-                                 T + sample(if callsHandler(J, C, G) then DI else DI' fi, S)) >
-    < H : Handler | >
-    < rele : Rele | >
-    < env : Env | faults : K, seed : next(S) >
-    < clock : Clock | >
-    [metadata "R"] .
+ *** the message, which is then redelivered (a duplicate if the message
+ *** waits and runs for longer than the ack deadline)
+ crl [pull-lease-lost] :
+     < SN : Subscription | backlog : B [J, available, N] >
+     < CL : Client | subscription : SN, queue : HQ, maxMessages : MM, inFlight : IF >
+     < rele : Rele | ackDeadline : AD >
+     < env : Env | faults : s K, leaseLossWeight : R >
+     < clock : Clock | now : T >
+  => < SN : Subscription | backlog : B [J, leased(T + AD), s N] >
+     < CL : Client | queue : HQ ; held(J, s N, T), inFlight : s IF >
+     < rele : Rele | >
+     < env : Env | faults : K >
+     < clock : Clock | >
+  if IF < MM
+  [metadata "R"] .
 endom
 
 eof
