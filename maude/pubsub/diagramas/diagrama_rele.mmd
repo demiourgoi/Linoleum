@@ -1,0 +1,43 @@
+%% Lifecycle of a Pub/Sub message consumed with Relé.
+%% Rule names of pubsub.maude are shown in square brackets.
+%% Checked against the sources of Relé 1.17.2 and google-cloud-pubsub.
+flowchart TD
+    PUB(["rele.publish: adds published_at"]) --> BF{"Passes backend_filter_by?"}
+    BF -- "No" --> BFACK(["Acknowledged by Pub/Sub itself: END"])
+    BF -- "Yes" --> SEND(["Pub/Sub delivers the message<br/>delivery_attempt = n"])
+
+    SEND --> RECV["The client receives the message [pull]<br/>and automatically extends the lease<br/>while it holds it"]
+    RECV --> DEC{"json.loads?"}
+    DEC -- "Fails" --> ACK
+    DEC -- "OK" --> FIL{"filter_by or FILTER_SUBS_BY?"}
+    FIL -- "False: handler not called" --> ACK
+    FIL -- "True" --> HAND{"Handler"}
+    HAND -- "Returns" --> ACK
+    HAND -- "UnrecoverableException" --> UM{"UnrecoverableMiddleWare?"}
+    UM -- "Yes" --> ACK
+    UM -- "No" --> HOLD
+    HAND -- "Any other exception [handler-error]" --> HOLD
+
+    ACK["Sends ACK"] --> ACKOK{"Does the ACK reach Pub/Sub?<br/>(best effort without exactly-once)"}
+    ACKOK -- "Yes" --> DONE(["Message removed: END"])
+    ACKOK -- "No [ack-lost]" --> HOLD2["The lease stays alive<br/>until it expires"]
+
+    HOLD["Neither ACK nor NACK: Relé never NACKs.<br/>The client keeps extending the lease<br/>up to max_lease_duration (1 h by default)"] --> EXP
+    HOLD2 --> EXP
+    RECV -. "Lease extensions are lost<br/>[pull-lease-lost]" .-> EXP
+
+    EXP{{"The ackDeadline expires in Pub/Sub"}} --> RP{"retry_policy?"}
+    RP -- "No" --> R0["Redelivered as soon as possible"]
+    RP -- "Yes" --> R1["Waits for an exponential backoff<br/>between minimum_backoff and maximum_backoff"]
+    R0 --> DLQ
+    R1 --> DLQ
+    DLQ{"dead_letter_policy and<br/>n ≥ max_delivery_attempts?<br/>(not configured by Relé)"}
+    DLQ -- "No: without a DLQ it is retried<br/>until retention expires (7 days)" --> SEND
+    DLQ -- "Yes" --> DLT(["Published to the dead letter topic: END"])
+
+    classDef ok fill:#d7f5d7,stroke:#2e7d32,color:#000;
+    classDef bad fill:#fde0e0,stroke:#c62828,color:#000;
+    classDef wait fill:#fff1d6,stroke:#ef6c00,color:#000;
+    class ACK,ACKOK,DONE,BFACK ok;
+    class DLT,DLQ bad;
+    class HOLD,HOLD2,EXP,RP,R0,R1 wait;
