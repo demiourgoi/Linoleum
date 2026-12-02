@@ -64,6 +64,7 @@ fmod JSON-OPS is
  var  JL : JL .
  var  I : Int .
  var  B : Bool .
+ var  ACC : String .
 
  op _._ : JSON Access ~> Value .
  ceq v(MSV) . S = V
@@ -220,15 +221,26 @@ fmod JSON-OPS is
      S' := substr(S, N + 1, length(S)) .
  eq afterFirstString(S) = S [owise] .
 
- op print* : JL -> String .
- eq print*(mtJL) = "" .
- eq print*(J $ JL) = print(J) + "\n" + print*(JL) .
+ --- Printing is tail recursive (with an accumulator): Maude rewrites at the
+ --- top of the term without growing the stack, so long strings, lists
+ --- and traces can be printed (plain recursion overflows the stack after
+ --- a few thousand elements)
 
+ --- JSON lines: one value per line
+ op print* : JL -> String .
+ eq print*(JL) = $printLines(JL, "") .
+
+ op $printLines : JL String -> String .
+ eq $printLines(mtJL, ACC) = ACC .
+ eq $printLines(J $ JL, ACC) = $printLines(JL, ACC + print(J) + "\n") .
+
+ --- Elements of a JSON array, separated by commas
  op print* : List{Value} -> String .
- eq print*(nil) = "" .
- eq print*(V) = print(V) .
- ceq print*(V LV) = print(V) + ", " + print*(LV)
-  if LV =/= nil .
+ eq print*(LV) = $printList(LV, "") .
+
+ op $printList : List{Value} String -> String .
+ eq $printList(nil, ACC) = ACC .
+ eq $printList(V LV, ACC) = $printList(LV, ACC + (if ACC == "" then "" else ", " fi) + print(V)) .
 
  --- Values are printed as valid JSON: strings (and keys) are escaped,
  --- dates become ISO 8601 strings ("YYYY-MM-DD") and floats without a
@@ -243,11 +255,14 @@ fmod JSON-OPS is
  eq print(v(F)) = if F == Infinity or F == -Infinity then "null" else string(F) fi .
  eq print(v(I)) = string(I, 10) .
 
+ --- Members of a JSON object, separated by commas
  op print : Map{String, Value} -> String .
- eq print(empty) = "" .
- ceq print((S |-> V, MSV)) = quote(S) + " : " + print(V) + ", " + print(MSV)
-  if MSV =/= empty .
- eq print(S |-> V) = quote(S) + " : " + print(V) .
+ eq print(MSV) = $printMap(MSV, "") .
+
+ op $printMap : Map{String, Value} String -> String .
+ eq $printMap(empty, ACC) = ACC .
+ eq $printMap((S |-> V, MSV), ACC)
+  = $printMap(MSV, ACC + (if ACC == "" then "" else ", " fi) + quote(S) + " : " + print(V)) .
 
  op print : Date -> String .
  eq print(date(D, M, Y)) = pad(Y, 4) + "-" + pad(M, 2) + "-" + pad(D, 2) .
@@ -262,9 +277,13 @@ fmod JSON-OPS is
  eq quote(S) = "\"" + escape(S) + "\"" .
 
  op escape : String -> String .
- eq escape("") = "" .
- ceq escape(S) = escapeChar(substr(S, 0, 1)) + escape(substr(S, 1, length(S)))
-  if S =/= "" .
+ eq escape(S) = $escape(S, 0, "") .
+
+ --- $escape(S, I, ACC): ACC is the escaped prefix of S up to position I
+ op $escape : String Nat String -> String .
+ eq $escape(S, N, ACC)
+  = if N >= length(S) then ACC
+    else $escape(S, s N, ACC + escapeChar(substr(S, N, 1))) fi .
 
  op escapeChar : String -> String .
  ceq escapeChar(S) = (if S == "\"" then "\\\""
