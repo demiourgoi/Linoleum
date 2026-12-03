@@ -28,6 +28,10 @@ echo "== With handlers faster than the ack deadline, no duplicate appears within
 umaudemc check $M 'small(1)' '[] (before(3600000) -> ~ someDuplicate)' 2>/dev/null | head -1
 echo "== A handler slower than the ack deadline is duplicated within the hour if its lease extensions are lost (false)"
 umaudemc check $M 'slow(1)' '[] (before(3600000) -> ~ someDuplicate)' 2>/dev/null | head -1
+echo "== Relé alone: a message whose handler fails is not processed again within a minute (false)"
+umaudemc check $M 'small(1)' 'aRetriedWithin(60000)' 2>/dev/null | head -1
+echo "== With a custom middleware that NACKs transient errors it is (true)"
+umaudemc check $M 'smallNack(1)' 'aRetriedWithin(60000)' 2>/dev/null | head -1
 echo "== Probability of a duplicate with the weights in the scenario"
 $PYTHON smc.py scheck $M 'smallSim(100, 0)' pubsub_dups.quatex --assign metadata -a 0.05 -d 0.02 -s 1
 echo "== Expected time to drain and probability of finishing within 2 s (no faults)"

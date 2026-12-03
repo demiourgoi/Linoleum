@@ -76,9 +76,13 @@ omod PUBSUB-PROPS is
  *** before T
  ops before : Nat -> Prop [ctor] .
  op handledBefore : HandlerId String Nat -> Prop [ctor] .
+ *** ...and processed it (successfully) before T
+ op processedBefore : HandlerId String Nat -> Prop [ctor] .
  ceq { < clock : Clock | now : T' > C } |= before(T) = true if T' < T .
  ceq { < H : Handler | log : L | E > C } |= handledBefore(H, K, T) = true
   if key(attrsOf(E)) == v(K) /\ endOf(E) < T .
+ ceq { < H : Handler | log : L | processed(MID, A, N, T0, T1) > C } |= processedBefore(H, K, T) = true
+  if key(A) == v(K) /\ T1 < T .
 
  eq S:System |= P:Prop = false [owise] .
 
@@ -136,6 +140,10 @@ mod PUBSUB-ANALYSIS is
       processed(handler(0), "a") /\ processed(handler(0), "c") /\
       processed(handler(1), "c") /\
       drained(subscription(0)) /\ drained(subscription(1)) .
+
+ *** If handler(0) fails on message "a", it processes it within T ms
+ op aRetriedWithin : Nat -> Formula .
+ eq aRetriedWithin(T:Nat) = [] (failed(handler(0), "a") -> <> processedBefore(handler(0), "a", T:Nat)) .
 
  *** Message "c" is handled by both handlers within T ms
  op cHandledWithin : Nat -> Formula .

@@ -22,7 +22,7 @@ flowchart TD
     HAND -- "Any other exception [handler-error]" --> MW
     MW{"Does a custom middleware<br/>(post_process_message_failure)<br/>decide to NACK this exception?"}
     MW -- "No (e.g. Relé alone)" --> HOLD
-    MW -- "Yes" --> NACK["Sends NACK: the lease and the<br/>max_messages slot are released at once"]
+    MW -- "Yes" --> NACK["Sends NACK [nack]: the lease and the<br/>max_messages slot are released at once"]
     NACK --> RP
 
     ACK["Sends ACK"] --> ACKOK{"Does the ACK reach Pub/Sub?<br/>(best effort without exactly-once)"}

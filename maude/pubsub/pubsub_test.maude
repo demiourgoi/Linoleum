@@ -72,23 +72,33 @@ mod TEST is
               < worker(1) : Worker | client : client(0), status : idle >
               < worker(2) : Worker | client : client(1), status : idle > .
 
+ *** Relé settings; settings(NK): a custom middleware NACKs the failures
+ *** of the kinds in NK (noKinds: Relé alone, as in older applications)
  op settings : -> Object .
- eq settings = < rele : Rele | filterSubsBy : noFilter, unrecoverableMiddleware : true,
-                               ackDeadline : 60000, maxLease : 3600000 > .
+ eq settings = settings(noKinds) .
+
+ op settings : ErrorKindSet -> Object .
+ eq settings(NK:ErrorKindSet)
+  = < rele : Rele | filterSubsBy : noFilter, unrecoverableMiddleware : true,
+                    nackOn : NK:ErrorKindSet, ackDeadline : 60000, maxLease : 3600000 > .
 
  *** scenario(N, S, Pubs): publishers Pubs, at most N faults, seed S
  op scenario : Nat Seed Configuration -> System .
- eq scenario(N, S, PUBS) = scenario(N, S, PUBS, handler0 handler1) .
+ eq scenario(N, S, PUBS) = scenario(N, S, PUBS, handler0 handler1, settings) .
 
  *** ...and handlers HS
  op scenario : Nat Seed Configuration Configuration -> System .
- eq scenario(N, S, PUBS, HS) =
+ eq scenario(N, S, PUBS, HS) = scenario(N, S, PUBS, HS, settings) .
+
+ *** ...and Relé settings SET
+ op scenario : Nat Seed Configuration Configuration Object -> System .
+ eq scenario(N, S, PUBS, HS, SET:Object) =
       { < env : Env | faults : N, errorWeight : 0.1, ackLossWeight : 0.05,
                       leaseLossWeight : 0.05,
                       publishLatency : between(5, 50), ackLatency : between(1, 20),
                       dispatchTime : between(1, 5), seed : S >
         < clock : Clock | now : 0 >
-        settings
+        SET:Object
         PUBS
         topic0
         subscription0 subscription1
@@ -115,6 +125,11 @@ mod TEST is
 
  op smallSim : Nat Nat -> System .
  eq smallSim(N, K) = scenario(N, seed(K), smallPubs) .
+
+ *** Small scenario of a newer application whose custom middleware NACKs
+ *** transient errors
+ op smallNack : Nat -> System .
+ eq smallNack(N) = scenario(N, fixed, smallPubs, handler0 handler1, settings(transient)) .
 
  *** A handler slower than the ack deadline (60 s): if the lease
  *** extensions are lost the message is redelivered while being processed
