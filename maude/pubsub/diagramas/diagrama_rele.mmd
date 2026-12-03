@@ -4,7 +4,7 @@
 flowchart TD
     PUB(["rele.publish: adds published_at"]) --> BF{"Passes backend_filter_by?"}
     BF -- "No" --> BFACK(["Acknowledged by Pub/Sub itself: END"])
-    BF -- "Yes" --> SEND(["Pub/Sub delivers the message<br/>delivery_attempt = n"])
+    BF -- "Yes" --> SEND(["Pub/Sub delivers the message<br/>(delivery_attempt = n only with a<br/>dead_letter_policy, empty otherwise)"])
 
     SEND --> FC{"Does the client lease fewer than<br/>max_messages (1000 by default)?"}
     FC -- "No: waits in Pub/Sub" --> SEND
@@ -18,8 +18,12 @@ flowchart TD
     HAND -- "Returns" --> ACK
     HAND -- "UnrecoverableException" --> UM{"UnrecoverableMiddleWare?"}
     UM -- "Yes" --> ACK
-    UM -- "No" --> HOLD
-    HAND -- "Any other exception [handler-error]" --> HOLD
+    UM -- "No" --> MW
+    HAND -- "Any other exception [handler-error]" --> MW
+    MW{"Does a custom middleware<br/>(post_process_message_failure)<br/>decide to NACK this exception?"}
+    MW -- "No (e.g. Relé alone)" --> HOLD
+    MW -- "Yes" --> NACK["Sends NACK: the lease and the<br/>max_messages slot are released at once"]
+    NACK --> RP
 
     ACK["Sends ACK"] --> ACKOK{"Does the ACK reach Pub/Sub?<br/>(best effort without exactly-once)"}
     ACKOK -- "Yes" --> DONE(["Message removed: END"])
@@ -34,9 +38,11 @@ flowchart TD
     RP -- "Yes" --> R1["Waits for an exponential backoff<br/>between minimum_backoff and maximum_backoff"]
     R0 --> DLQ
     R1 --> DLQ
-    DLQ{"dead_letter_policy and<br/>n ≥ max_delivery_attempts?<br/>(not configured by Relé)"}
+    DLQ{"dead_letter_policy and<br/>n ≥ max_delivery_attempts?<br/>(set in GCP, not in Relé;<br/>5 attempts by default)"}
     DLQ -- "No: without a DLQ it is retried<br/>until retention expires (7 days)" --> SEND
-    DLQ -- "Yes" --> DLT(["Published to the dead letter topic: END"])
+    DLQ -- "Yes" --> DLT["Published to the dead letter topic"]
+    DLT --> ALERT["A subscriber on the dead letter topic<br/>raises an incident alert"]
+    ALERT --> MANUAL(["Unrecoverable: manual intervention: END"])
 
     classDef ok fill:#d7f5d7,stroke:#2e7d32,color:#000;
     classDef bad fill:#fde0e0,stroke:#c62828,color:#000;
@@ -44,5 +50,7 @@ flowchart TD
     classDef client fill:#e3f0ff,stroke:#1e5aa8,color:#000;
     class FC,RECV,QUEUE client;
     class ACK,ACKOK,DONE,BFACK ok;
-    class DLT,DLQ bad;
+    class DLT,DLQ,ALERT,MANUAL bad;
+    classDef nack fill:#f3e5f5,stroke:#6a1b9a,color:#000;
+    class MW,NACK nack;
     class HOLD,HOLD2,EXP,RP,R0,R1 wait;
