@@ -16,11 +16,11 @@ flowchart TD
     FIL -- "False: handler not called" --> ACK
     FIL -- "True" --> HAND{"Handler"}
     HAND -- "Returns" --> ACK
-    HAND -- "UnrecoverableException" --> UM{"UnrecoverableMiddleWare?"}
+    HAND -- "UnrecoverableException" --> UM{"UnrecoverableMiddleWare?<br/>(older apps; not installed<br/>in newer ones)"}
     UM -- "Yes" --> ACK
     UM -- "No" --> MW
     HAND -- "Any other exception [handler-error]" --> MW
-    MW{"Does a custom middleware<br/>(post_process_message_failure)<br/>decide to NACK this exception?"}
+    MW{"Does the custom middleware<br/>(post_process_message_failure)<br/>think retrying can help?<br/>e.g. connection error: yes;<br/>500 from another service: usually no"}
     MW -- "No (e.g. Relé alone)" --> HOLD
     MW -- "Yes" --> NACK["Sends NACK [nack]: the lease and the<br/>max_messages slot are released at once"]
     NACK --> RP
@@ -39,7 +39,13 @@ flowchart TD
     R0 --> DLQ
     R1 --> DLQ
     DLQ{"dead_letter_policy and<br/>n ≥ max_delivery_attempts?<br/>(set in GCP, not in Relé;<br/>5 attempts by default)"}
-    DLQ -- "No: without a DLQ it is retried<br/>until retention expires (7 days)" --> SEND
+    DLQ -- "No" --> RET{"Has the message retention<br/>expired? (7 days by default)"}
+    RET -- "No: retried again" --> SEND
+    RET -- "Yes" --> LOST["Deleted by Pub/Sub:<br/>lost unless someone notices"]
+    LOST --> CHECK["Periodic consistency check against<br/>the sender's source of truth"]
+    CHECK --> MANUAL
+    SEND -. "Subscription not draining or<br/>many held messages" .-> QALERT["Queue alert"]
+    QALERT --> MANUAL
     DLQ -- "Yes" --> DLT["Published to the dead letter topic"]
     DLT --> ALERT["A subscriber on the dead letter topic<br/>raises an incident alert"]
     ALERT --> MANUAL(["Unrecoverable: manual intervention: END"])
@@ -50,7 +56,9 @@ flowchart TD
     classDef client fill:#e3f0ff,stroke:#1e5aa8,color:#000;
     class FC,RECV,QUEUE client;
     class ACK,ACKOK,DONE,BFACK ok;
-    class DLT,DLQ,ALERT,MANUAL bad;
+    class DLT,DLQ,ALERT,MANUAL,LOST bad;
+    classDef watch fill:#eceff1,stroke:#455a64,color:#000;
+    class RET,CHECK,QALERT watch;
     classDef nack fill:#f3e5f5,stroke:#6a1b9a,color:#000;
     class MW,NACK nack;
     class HOLD,HOLD2,EXP,RP,R0,R1 wait;
