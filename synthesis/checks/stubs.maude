@@ -1,0 +1,52 @@
+--- minimal stand-ins for the Linoleum OTel modules and the lotrbot predicates
+omod BOMBADIL-ATOMS is
+  pr STRING .
+  class Span | name : String .
+  msg spanStart : Oid Object -> Msg .
+  msg spanEnd : Oid Object -> Msg .
+  op span : Nat -> Oid [ctor] .
+  op mon : -> Oid [ctor] .
+  ops isBombadilSpan isBotRageSpan isRootSpan : Object -> Bool .
+  var O : Oid . var N : String .
+  eq isBombadilSpan(< O : Span | name : N >) = find(N, "mention", 0) =/= notFound .
+  eq isBotRageSpan(< O : Span | name : N >) = find(N, "rage", 0) =/= notFound .
+  eq isRootSpan(< O : Span | name : N >) = find(N, "root", 0) =/= notFound .
+endom
+
+--- the hand-written monitor of the paper (BOMBADIL-BOUNDED-RESPONSE), with the elided rules
+omod BOMBADIL-HAND is
+  pr BOMBADIL-ATOMS .
+  class Monitor | isRagePending : Bool, turnsToRage : Nat .
+  op turnsToRageTimeout : -> Nat .
+  eq turnsToRageTimeout = 5 .
+  op countDown : Nat -> Nat .
+  eq countDown(0) = 0 .
+  eq countDown(s N:Nat) = N:Nat .
+  op initConfig : Oid -> Configuration .
+  var M : Oid . var S : Object . var T : Nat .
+  eq initConfig(M) = < M : Monitor | isRagePending : false, turnsToRage : turnsToRageTimeout > .
+  crl [span-start-first-bombadil] : spanStart(M, S) < M : Monitor | isRagePending : false >
+    => < M : Monitor | isRagePending : true, turnsToRage : turnsToRageTimeout >
+    if isBombadilSpan(S) .
+  crl [span-start-other] : spanStart(M, S) < M : Monitor | isRagePending : false >
+    => < M : Monitor | > if not isBombadilSpan(S) .
+  rl [span-start-pending] : spanStart(M, S) < M : Monitor | isRagePending : true >
+    => < M : Monitor | > .
+  rl [span-end-not-pending] : spanEnd(M, S) < M : Monitor | isRagePending : false >
+    => < M : Monitor | > .
+  rl [span-end-rage-pending] : spanEnd(M, S) < M : Monitor | isRagePending : true, turnsToRage : T >
+    => if isBotRageSpan(S) then
+         if T > 0 then < M : Monitor | isRagePending : false > else < M : Monitor | > fi
+       else if isRootSpan(S) then < M : Monitor | turnsToRage : countDown(T) >
+            else < M : Monitor | > fi fi .
+endom
+
+omod BOMBADIL-HAND-PROPS is
+  pr BOMBADIL-HAND .
+  inc SATISFACTION .
+  subsort Configuration < State .
+  op bombadilSafeSatisfied : -> Prop [ctor] .
+  var M : Oid . var C : Configuration .
+  eq < M : Monitor | isRagePending : false > C |= bombadilSafeSatisfied = true .
+  eq < M : Monitor | isRagePending : true, turnsToRage : 0 > C |= bombadilSafeSatisfied = false .
+endom

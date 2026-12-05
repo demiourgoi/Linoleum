@@ -1,0 +1,54 @@
+--- generated from: [] (mention -> Fb(rage, turnEnd, 5))
+omod BOMBADIL-SYNTH is
+  pr BOMBADIL-ATOMS .
+  class Monitor | state : Nat .
+  op initConfig : Oid -> Configuration .
+  eq initConfig(M) = < M : Monitor | state : 0 > .
+  var M : Oid . var S : Object .
+  --- state 0: [](~ mention \/ Fb(rage, turnEnd, 5))  [True]
+  rl [start-0] : spanStart(M, S) < M : Monitor | state : 0 >
+    => < M : Monitor | state : (if isBombadilSpan(S) then 1 else 0 fi) > .
+  rl [end-0] : spanEnd(M, S) < M : Monitor | state : 0 >
+    => < M : Monitor | state : 0 > .
+  --- state 1: [](~ mention \/ Fb(rage, turnEnd, 5)) /\ Fb(rage, turnEnd, 5)  [Undecided]
+  rl [start-1] : spanStart(M, S) < M : Monitor | state : 1 >
+    => < M : Monitor | state : 1 > .
+  rl [end-1] : spanEnd(M, S) < M : Monitor | state : 1 >
+    => < M : Monitor | state : (if isBotRageSpan(S) then 0 else (if isRootSpan(S) then 2 else 1 fi) fi) > .
+  --- state 2: [](~ mention \/ Fb(rage, turnEnd, 5)) /\ Fb(rage, turnEnd, 4)  [Undecided]
+  rl [start-2] : spanStart(M, S) < M : Monitor | state : 2 >
+    => < M : Monitor | state : 2 > .
+  rl [end-2] : spanEnd(M, S) < M : Monitor | state : 2 >
+    => < M : Monitor | state : (if isBotRageSpan(S) then 0 else (if isRootSpan(S) then 3 else 2 fi) fi) > .
+  --- state 3: [](~ mention \/ Fb(rage, turnEnd, 5)) /\ Fb(rage, turnEnd, 3)  [Undecided]
+  rl [start-3] : spanStart(M, S) < M : Monitor | state : 3 >
+    => < M : Monitor | state : 3 > .
+  rl [end-3] : spanEnd(M, S) < M : Monitor | state : 3 >
+    => < M : Monitor | state : (if isBotRageSpan(S) then 0 else (if isRootSpan(S) then 4 else 3 fi) fi) > .
+  --- state 4: [](~ mention \/ Fb(rage, turnEnd, 5)) /\ Fb(rage, turnEnd, 2)  [Undecided]
+  rl [start-4] : spanStart(M, S) < M : Monitor | state : 4 >
+    => < M : Monitor | state : 4 > .
+  rl [end-4] : spanEnd(M, S) < M : Monitor | state : 4 >
+    => < M : Monitor | state : (if isBotRageSpan(S) then 0 else (if isRootSpan(S) then 5 else 4 fi) fi) > .
+  --- state 5: [](~ mention \/ Fb(rage, turnEnd, 5)) /\ Fb(rage, turnEnd, 1)  [Undecided]
+  rl [start-5] : spanStart(M, S) < M : Monitor | state : 5 >
+    => < M : Monitor | state : 5 > .
+  rl [end-5] : spanEnd(M, S) < M : Monitor | state : 5 >
+    => < M : Monitor | state : (if isBotRageSpan(S) then 0 else (if isRootSpan(S) then 6 else 5 fi) fi) > .
+  --- state 6: ff  [False]
+  rl [start-6] : spanStart(M, S) < M : Monitor | state : 6 >
+    => < M : Monitor | state : 6 > .
+  rl [end-6] : spanEnd(M, S) < M : Monitor | state : 6 >
+    => < M : Monitor | state : 6 > .
+endom
+
+omod BOMBADIL-SYNTH-PROPS is
+  pr BOMBADIL-SYNTH .
+  inc SATISFACTION .
+  subsort Configuration < State .
+  op bombadilSynthSatisfied : -> Prop [ctor] .
+  var M : Oid . var C : Configuration .
+  eq < M : Monitor | state : 0 > C |= bombadilSynthSatisfied = true .
+  eq < M : Monitor | state : 6 > C |= bombadilSynthSatisfied = false .
+  --- states without equation: Undecided
+endom

@@ -1,0 +1,315 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\newtheorem{definition}{Definition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{theorem}{Theorem}
+\newtheorem{corollary}{Corollary}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+\newcommand{\prog}{\mathit{prog}}
+\newcommand{\eot}{\mathit{eot}}
+\newcommand{\Fb}{\mathsf{Fb}}
+\newcommand{\G}{\Box}
+\newcommand{\F}{\Diamond}
+\newcommand{\U}{\mathbin{\mathsf{U}}}
+\newcommand{\X}{\bigcirc}
+\newcommand{\W}{\mathbin{\mathsf{W}}}
+\newcommand{\R}{\mathbin{\mathsf{R}}}
+\newcommand{\tto}{\mathsf{tt}}
+\newcommand{\ffo}{\mathsf{ff}}
+\newcommand{\at}{\mathit{atoms}}
+\title{Correctness of monitor synthesis from LTL for Linoleum}
+\author{Working note}
+\date{\today}
+\begin{document}
+\maketitle
+
+\noindent This note states and proves the correctness of the generator \texttt{synth.py} / \texttt{ltlprog.maude}. The proof has three layers: (1)~progression is correct with respect to the semantics of formulas (Lemmas~\ref{lem:prog-inf} and~\ref{lem:prog-fin}); (2)~the verdicts read from residual formulas have the intended meaning (Theorem~\ref{thm:verdicts}); (3)~the generated Maude module computes exactly the progression (Theorem~\ref{thm:module}). Together with Proposition~1 of the paper, the result carries over to the windowed execution in Linoleum.
+
+\section{Syntax and semantics}
+
+Let $\mathit{AP}$ be a finite set of atoms and $\Sigma = 2^{\mathit{AP}}$. An \emph{event} $e \in \Sigma$ is the set of atoms that hold for one \texttt{spanStart} or \texttt{spanEnd} message. Formulas are in negation normal form:
+\[
+\varphi ::= \tto \mid \ffo \mid a \mid {\sim} a \mid \varphi \wedge \varphi \mid \varphi \vee \varphi \mid \X\varphi \mid \G\varphi \mid \F\varphi \mid \varphi \U \varphi \mid \varphi \W \varphi \mid \varphi \R \varphi
+\]
+with $a \in \mathit{AP}$: plain LTL ($\X$ next, $\G$ always, $\F$ eventually, $\U$ until, $\W$ weak until, $\R$ release), with the concrete syntax of Maude's \texttt{LTL} module (\texttt{O}, \texttt{[]}, \texttt{<>}, \texttt{U}, \texttt{W}, \texttt{R}). $a \to \varphi$ abbreviates ${\sim}a \vee \varphi$. Deadlines counted in events are written with the abbreviation
+\[
+\Fb(q,t,1) := {\sim}t \U q \qquad \Fb(q,t,n{+}1) := {\sim}t \U \big(q \vee (t \wedge \X\,\Fb(q,t,n))\big)
+\]
+which reads ``$q$ occurs before the $n$-th occurrence of $t$''. It is not a new operator: users write $\Fb$ because the unfolded formula is long, e.g.\ the Bombadil property $\G(\mathit{mention} \to \Fb(\mathit{rage},\mathit{turnEnd},5))$ has five nested untils. For a word $w$ (finite or infinite), $w_i$ is its $i$-th event and $\#_t(w,i,k) = |\{ j \mid i \leq j < k,\ t \in w_j\}|$.
+
+\begin{definition}[Infinite semantics]
+For $w \in \Sigma^\omega$ and $i \in \mathbb{N}$, $w,i \models \varphi$ is the standard LTL semantics. We write $w \models \varphi$ for $w,0 \models \varphi$.
+\end{definition}
+
+\begin{definition}[Finite semantics]
+For $u \in \Sigma^*$ of length $\ell$ and $0 \leq i \leq \ell$ (position $\ell$ is the end of the trace):
+\begin{itemize}
+\item $u,i \models_f a$ iff $i < \ell$ and $a \in u_i$; \quad $u,i \models_f {\sim}a$ iff $i < \ell$ and $a \notin u_i$;
+\item $u,i \models_f \X\varphi$ iff $i < \ell$ and $u,i{+}1 \models_f \varphi$;
+\item $u,i \models_f \G\varphi$ iff $u,j \models_f \varphi$ for all $i \leq j < \ell$;
+\item $u,i \models_f \F\varphi$ iff $u,j \models_f \varphi$ for some $i \leq j < \ell$;
+\item $u,i \models_f \varphi \U \psi$ iff there is $i \leq k < \ell$ with $u,k \models_f \psi$ and $u,j \models_f \varphi$ for all $i \leq j < k$;
+\item $u,i \models_f \varphi \W \psi$ iff $u,i \models_f \varphi \U \psi$ or $u,j \models_f \varphi$ for all $i \leq j < \ell$;
+\item $u,i \models_f \varphi \R \psi$ iff for all $i \leq k < \ell$, $u,k \models_f \psi$ or $u,j \models_f \varphi$ for some $i \leq j < k$;
+\end{itemize}
+and as expected for $\tto$, $\ffo$, $\wedge$, $\vee$. We write $u \models_f \varphi$ for $u,0 \models_f \varphi$.
+\end{definition}
+
+\noindent This is LTL on finite traces with strong $\X$ and $\U$: a pending obligation at the end of the trace is not satisfied. It is the ``presumptive'' reading of RV-LTL (Bauer, Leucker, Schallhart).
+
+\begin{lemma}[Meaning of $\Fb$]\label{lem:fb}
+For every $w$ (finite of length $\ell$, or infinite with $\ell = \omega$) and $i < \ell$:
+$w,i \models \Fb(q,t,n)$ (resp.\ $\models_f$) iff there is $k$, $i \leq k < \ell$, with $q \in w_k$ and $\#_t(w,i,k) < n$.
+\end{lemma}
+\begin{proof}
+Induction on $n$. For $n = 1$, ${\sim}t \U q$ holds iff some $k \geq i$ has $q \in w_k$ and no $t$ in $[i,k)$, that is, $\#_t(w,i,k) = 0 < 1$. For $n+1$: if the target of the until holds at $k_1$ through $q$, then $\#_t(w,i,k_1) = 0$; if it holds through $t \wedge \X\Fb(q,t,n)$, by induction there is $k > k_1$ with $q \in w_k$ and $\#_t(w,k_1{+}1,k) < n$, so $\#_t(w,i,k) = 1 + \#_t(w,k_1{+}1,k) < n+1$. Conversely, given such a $k$, let $k_1$ be the first position $\geq i$ with $q$ or $t$; if $q \in w_{k_1}$ the target holds; otherwise $t \in w_{k_1}$, $k_1 < k$, and $\#_t(w,k_1{+}1,k) = \#_t(w,i,k) - 1 < n$, so $\Fb(q,t,n)$ holds at $k_1+1$ by induction.
+\end{proof}
+
+\begin{remark}[Safety]
+$\Fb$ uses the strong until, so $\G(\mathit{mention} \to \Fb(\mathit{rage},\mathit{turnEnd},5))$ also excludes the infinite traces in which, after a mention, neither $\mathit{rage}$ nor five $\mathit{turnEnd}$ ever happen. That part cannot be violated by a finite prefix: the monitor reports \texttt{Undecided} forever, as the hand-written monitor of the paper does. The violations that \emph{can} be detected, the $n$-th $t$ without a previous $q$, are exactly the bad prefixes of the safety property of the paper, obtained by replacing $\U$ by $\W$ in the abbreviation. We keep $\U$ because, with $\W$, a pending obligation would satisfy the formula at the end of the trace, and the verdict would be \texttt{True} instead of \texttt{Undecided}.
+\end{remark}
+
+\section{Progression}
+
+$\prog : \mathit{Form} \times \Sigma \to \mathit{Form}$ is defined by the equations of \texttt{LTL-PROG}:
+\[
+\begin{array}{ll}
+\prog(\tto,e) = \tto & \prog(\ffo,e) = \ffo\\
+\prog(a,e) = \tto \text{ if } a \in e, \ \ffo \text{ otherwise} & \prog({\sim}a,e) = \ffo \text{ if } a \in e,\ \tto \text{ otherwise}\\
+\prog(\varphi \wedge \psi,e) = \prog(\varphi,e) \wedge \prog(\psi,e) & \prog(\varphi \vee \psi,e) = \prog(\varphi,e) \vee \prog(\psi,e)\\
+\prog(\X\varphi,e) = \varphi & \prog(\G\varphi,e) = \prog(\varphi,e) \wedge \G\varphi\\
+\prog(\F\varphi,e) = \prog(\varphi,e) \vee \F\varphi & \prog(\varphi\U\psi,e) = \prog(\psi,e) \vee (\prog(\varphi,e) \wedge \varphi\U\psi)\\
+\multicolumn{2}{l}{\prog(\varphi\W\psi,e) = \prog(\psi,e) \vee (\prog(\varphi,e) \wedge \varphi\W\psi)}\\
+\multicolumn{2}{l}{\prog(\varphi\R\psi,e) = \prog(\psi,e) \wedge (\prog(\varphi,e) \vee \varphi\R\psi)}
+\end{array}
+\]
+For $\Fb$, the implementation does not unfold the abbreviation; it uses the derived rule
+\[
+\prog(\Fb(q,t,n),e) = \begin{cases}
+\tto & \text{if } q \in e\\
+\ffo & \text{if } q \notin e,\ t \in e,\ n = 1\\
+\Fb(q,t,n-1) & \text{if } q \notin e,\ t \in e,\ n > 1\\
+\Fb(q,t,n) & \text{otherwise}
+\end{cases}
+\]
+which keeps a single counter (Lemma~\ref{lem:fb-rule} shows that it is correct). All equations are taken modulo the simplification equations: $\wedge$ and $\vee$ are associative, commutative and idempotent with units $\tto$ and $\ffo$ and zeros $\ffo$ and $\tto$, respectively, and $\Fb(q,t,n) \wedge \Fb(q,t,m) = \Fb(q,t,\min(n,m))$. We extend $\prog$ to words: $\prog^*(\varphi,\epsilon) = \varphi$ and $\prog^*(\varphi, e\,u) = \prog^*(\prog(\varphi,e),u)$.
+
+\begin{lemma}[Simplifications are sound]\label{lem:simp}
+Every simplification equation $l = r$ satisfies $w,i \models l \iff w,i \models r$ and $u,i \models_f l \iff u,i \models_f r$, for all $w$, $u$, $i$.
+\end{lemma}
+\begin{proof}
+For the Boolean equations this is immediate. For $\Fb$: by Lemma~\ref{lem:fb}, if $n \leq m$ then $\#_t < n$ implies $\#_t < m$, so $\Fb(q,t,n)$ implies $\Fb(q,t,m)$ in both semantics, and the conjunction is equivalent to the conjunct with the smaller bound.
+\end{proof}
+
+\begin{lemma}[Derived rule for $\Fb$]\label{lem:fb-rule}
+For every event $e$, word $w$ (finite or infinite): $e\,w \models \Fb(q,t,n)$ iff $w \models \prog(\Fb(q,t,n),e)$ with the derived rule above, and likewise for $\models_f$.
+\end{lemma}
+\begin{proof}
+By Lemma~\ref{lem:fb}, with $v = e\,w$. If $q \in e$, $k = 0$ is a witness with $\#_t = 0 < n$, and $\prog = \tto$. If $q \notin e$, $t \in e$ and $n = 1$, any witness $k \geq 1$ has $\#_t(v,0,k) \geq 1$ and $k = 0$ is not one, so $\Fb$ fails, and $\prog = \ffo$. If $q \notin e$, $t \in e$, $n > 1$, witnesses are $k \geq 1$ and $\#_t(v,0,k) = 1 + \#_t(w,0,k{-}1)$, so $v \models \Fb(q,t,n)$ iff $w \models \Fb(q,t,n{-}1)$. If $q, t \notin e$, position $0$ neither counts nor witnesses, so $v \models \Fb(q,t,n)$ iff $w \models \Fb(q,t,n)$. The same argument works for finite words, where witnesses range over $k < \ell$.
+\end{proof}
+
+\noindent Lemma~\ref{lem:fb-rule} is also what one obtains by progressing the unfolded formula and simplifying; we checked mechanically that both give the same verdicts (Section~\ref{sec:checks}).
+
+\begin{lemma}[Progression, infinite words]\label{lem:prog-inf}
+For every formula $\varphi$, event $e$ and $w \in \Sigma^\omega$: \ $e\,w \models \varphi \iff w \models \prog(\varphi,e)$.
+\end{lemma}
+\begin{proof}
+By structural induction on $\varphi$; by Lemma~\ref{lem:simp} we may ignore simplifications. Write $v = e\,w$, so $v_0 = e$ and $v,j{+}1 \models \psi \iff w,j \models \psi$.
+The cases $\tto$, $\ffo$, $a$, ${\sim}a$ hold because $v,0 \models a$ iff $a \in e$. The cases $\wedge$ and $\vee$ follow from the induction hypothesis. $\X\varphi$: $v,0 \models \X\varphi$ iff $v,1 \models \varphi$ iff $w \models \varphi$.
+For $\G$, $\F$, $\U$, $\W$ and $\R$ we use the expansion laws $\G\varphi \equiv \varphi \wedge \X\G\varphi$, $\F\varphi \equiv \varphi \vee \X\F\varphi$, $\varphi\U\psi \equiv \psi \vee (\varphi \wedge \X(\varphi\U\psi))$, $\varphi\W\psi \equiv \psi \vee (\varphi \wedge \X(\varphi\W\psi))$ and $\varphi\R\psi \equiv \psi \wedge (\varphi \vee \X(\varphi\R\psi))$, valid on infinite words; e.g., $v \models \G\varphi$ iff $v \models \varphi$ and $v,1 \models \G\varphi$ iff (IH) $w \models \prog(\varphi,e)$ and $w \models \G\varphi$ iff $w \models \prog(\G\varphi,e)$.
+The case $\Fb(q,t,n)$ is Lemma~\ref{lem:fb-rule}.
+\end{proof}
+
+\begin{lemma}[Progression, finite words]\label{lem:prog-fin}
+For every formula $\varphi$, event $e$ and $u \in \Sigma^*$: \ $e\,u \models_f \varphi \iff u \models_f \prog(\varphi,e)$.
+\end{lemma}
+\begin{proof}
+Same induction. Since $e\,u$ has length at least $1$, position $0$ is never the end of the trace, and the expansion laws hold in $\models_f$ at non-final positions, with the convention that at the end of the trace $\G$, $\W$, $\R$ hold and $\F$, $\U$ fail. The case $\Fb$ is Lemma~\ref{lem:fb-rule}.
+\end{proof}
+
+\begin{corollary}\label{cor:prog}
+For all $u \in \Sigma^*$, $w \in \Sigma^\omega$, $v \in \Sigma^*$: \ $u\,w \models \varphi \iff w \models \prog^*(\varphi,u)$ \ and \ $u\,v \models_f \varphi \iff v \models_f \prog^*(\varphi,u)$.
+\end{corollary}
+\begin{proof}
+Induction on $u$, using Lemmas~\ref{lem:prog-inf} and~\ref{lem:prog-fin}.
+\end{proof}
+
+\section{Verdicts}
+
+$\eot$ (\emph{end of trace}) answers the question: if the trace ended now, would the residual formula hold? It evaluates each operator as if no positions were left: operators that only forbid something hold vacuously, and operators that require something to happen fail, since nothing else can happen. It is defined by the equations of \texttt{LTL-PROG}:
+\[
+\begin{array}{l}
+\eot(\tto) = \eot(\G\varphi) = \eot(\varphi\W\psi) = \eot(\varphi\R\psi) = \mathit{true}\\
+\eot(\ffo) = \eot(a) = \eot({\sim}a) = \eot(\X\varphi) = \eot(\F\varphi) = \eot(\varphi\U\psi) = \eot(\Fb(q,t,n)) = \mathit{false}\\
+\eot(\varphi \wedge \psi) = \eot(\varphi) \mathrel{\mathit{and}} \eot(\psi) \qquad \eot(\varphi \vee \psi) = \eot(\varphi) \mathrel{\mathit{or}} \eot(\psi)
+\end{array}
+\]
+where $\eot(\Fb(q,t,n)) = \mathit{false}$ agrees with $\Fb$ being an until. For example, after a mention the Bombadil residual is $\G(\ldots) \wedge \Fb(\mathit{rage},\mathit{turnEnd},k)$, whose $\eot$ is $\mathit{true} \mathrel{\mathit{and}} \mathit{false} = \mathit{false}$: an obligation is pending. The verdict of a formula is $V(\ffo) = \mathtt{False}$, and otherwise $V(\varphi) = \mathtt{True}$ if $\eot(\varphi)$ and $\mathtt{Undecided}$ if not.
+
+\begin{lemma}\label{lem:eot}
+$\eot(\varphi) = \mathit{true} \iff \epsilon \models_f \varphi$.
+\end{lemma}
+\begin{proof}
+Structural induction: at the end of the trace (position $\ell = 0$), atoms, negated atoms, $\X$, $\F$, $\U$ (hence $\Fb$) fail, $\G$, $\W$ and $\R$ hold vacuously, and $\tto$, $\ffo$, $\wedge$, $\vee$ behave as expected.
+\end{proof}
+
+\begin{theorem}[Meaning of verdicts]\label{thm:verdicts}
+Let $\varphi$ be a formula and $u \in \Sigma^*$ the sequence of events received so far, and $\rho = \prog^*(\varphi,u)$.
+\begin{enumerate}
+\item If $V(\rho) = \mathtt{False}$, then $u$ is a bad prefix of $\varphi$: $u\,w \not\models \varphi$ for every $w \in \Sigma^\omega$. Moreover, the verdict is final: $V(\prog^*(\varphi,u\,v)) = \mathtt{False}$ for every $v \in \Sigma^*$.
+\item $V(\rho) = \mathtt{True}$ iff $u \models_f \varphi$ and $\rho \neq \ffo$.
+\item $V(\rho) = \mathtt{Undecided}$ iff $u \not\models_f \varphi$ and $\rho \neq \ffo$.
+\end{enumerate}
+\end{theorem}
+\begin{proof}
+(1) By Corollary~\ref{cor:prog}, $u\,w \models \varphi$ iff $w \models \ffo$, which never holds. Finality follows from $\prog(\ffo,e) = \ffo$.
+(2) and (3): by Corollary~\ref{cor:prog} with $v = \epsilon$, $u \models_f \varphi$ iff $\epsilon \models_f \rho$ iff (Lemma~\ref{lem:eot}) $\eot(\rho)$.
+\end{proof}
+
+\begin{remark}
+The converse of (1) does not hold for arbitrary formulas: $\prog^*$ may yield an unsatisfiable residual other than $\ffo$, e.g.\ $\G a \wedge \F{\sim}a$. Progression detects exactly the \emph{informative} bad prefixes (Kupferman and Vardi). For the bounded-response formulas used in Linoleum every bad prefix is informative: the residual becomes $\ffo$ when the $n$-th $t$ occurs with the obligation pending. Soundness, which is what makes \texttt{False} trustworthy, holds for every formula.
+\end{remark}
+
+\section{The generated module}
+
+Let $\mathit{AP} = \mathit{AP}_s \uplus \mathit{AP}_e$ be the atoms declared for \texttt{spanStart} and \texttt{spanEnd} messages, and $\Sigma' = 2^{\mathit{AP}_s} \cup 2^{\mathit{AP}_e}$ the events that a single message can produce. The generator explores $Q = \{\prog^*(\varphi,u) \mid u \in \Sigma'^*\}$, the residuals reachable from $\varphi$ with messages of both kinds in any order. It numbers them $q_0 = \varphi, q_1, \ldots$ and defines $\delta(q_i, e) = q_j$ iff $\prog(q_i,e) = q_j$ as terms modulo the simplification equations.
+
+For each message $m$, let $\at(m) \subseteq \mathit{AP}$ be the set of atoms whose predicate holds for $m$: for $m = \mathtt{spanStart}(o,s)$, $\at(m) = \{ a \in \mathit{AP}_s \mid p_a(s) = \mathit{true}\}$, and likewise for \texttt{spanEnd}.
+
+\begin{theorem}[Generated module]\label{thm:module}
+Assume that each predicate $p_a$ is defined by terminating and confluent equations and reduces to $\mathit{true}$ or $\mathit{false}$ for every span (in particular, it is a function: no LLM hooks). Let $c_0 = \mathtt{initConfig}(o)$ and, for a sequence of messages $m_1 \cdots m_k$ addressed to $o$, let $c_k$ be the result of adding $m_k$ to $c_{k-1}$ and rewriting with bound $b \geq 1$. Then:
+\begin{enumerate}
+\item $c_k = \langle o : \mathtt{Monitor} \mid \mathtt{state} : j \rangle$ with $q_j = \prog^*(\varphi, \at(m_1) \cdots \at(m_k))$;
+\item $c_k \models \mathit{prop}$ reduces to $\mathit{true}$ iff $V(q_j) = \mathtt{True}$, to $\mathit{false}$ iff $V(q_j) = \mathtt{False}$, and is irreducible (\texttt{Undecided} in Linoleum) otherwise.
+\end{enumerate}
+\end{theorem}
+\begin{proof}
+(1) By induction on $k$. For $k = 0$, $\mathtt{initConfig}(o)$ reduces to state $0$ and $q_0 = \varphi$. For the step, the configuration contains exactly the object in state $j$ and the message $m_k$. The generator emits exactly one rule for each pair (state, message kind), so exactly one rule matches, and it consumes the message; no rule applies afterwards, so any bound $b \geq 1$ suffices. Its right-hand side is a decision tree over the predicates $p_a(s)$ of the atoms of that kind. It is built by Shannon expansion of the table $e \mapsto \delta(q_j,e)$, removing a test only when both branches are the same tree, which does not change the value. Since \texttt{if\_then\_else\_fi} evaluates its condition and then only the selected branch, and each $p_a(s)$ reduces to a Boolean, the tree reduces to $\delta(q_j,\at(m_k))$, that is, the index of $\prog(q_j,\at(m_k))$.
+(2) The module \texttt{-PROPS} has exactly one equation for each state with $V = \mathtt{True}$ (right-hand side $\mathit{true}$) and with $V = \mathtt{False}$ (right-hand side $\mathit{false}$), and none for \texttt{Undecided} states. Its left-hand sides only match the state they name, so the claim follows.
+\end{proof}
+
+\begin{corollary}[End-to-end]
+Under the assumptions of Theorem~\ref{thm:module}, the verdict emitted by Linoleum after each window for key $k$ is the verdict $V$ of Theorem~\ref{thm:verdicts} for the sequence of events delivered so far for $k$, that is, for $\mathit{lin}(W^k_1)\cdots\mathit{lin}(W^k_j)$. Under the hypothesis of Proposition~1 of the paper, this sequence equals $\mathit{lin}(W^k_1 \cup \cdots \cup W^k_j)$, so the verdict does not depend on the windows.
+\end{corollary}
+\begin{proof}
+Theorem~\ref{thm:module} applied to the messages of each window in order, since the soup is saved and restored between windows, combined with Proposition~1.
+\end{proof}
+
+
+\subsection*{Running example: Bombadil}
+
+\paragraph{Input.} The user gives the formula and, for each atom, the kind of message it is evaluated on and the Maude predicate that decides it:
+\[
+\varphi = \G(\mathit{mention} \to \Fb(\mathit{rage},\mathit{turnEnd},5)) \qquad
+\begin{array}{lll}
+\mathit{mention} & \texttt{spanStart} & \texttt{isBombadilSpan}\\
+\mathit{rage} & \texttt{spanEnd} & \texttt{isBotRageSpan}\\
+\mathit{turnEnd} & \texttt{spanEnd} & \texttt{isRootSpan}
+\end{array}
+\]
+so $\mathit{AP}_s = \{\mathit{mention}\}$, $\mathit{AP}_e = \{\mathit{rage},\mathit{turnEnd}\}$, and a single message produces one of the events $\emptyset$, $\{\mathit{mention}\}$, $\{\mathit{rage}\}$, $\{\mathit{turnEnd}\}$, $\{\mathit{rage},\mathit{turnEnd}\}$.
+
+\paragraph{Progression steps.} Write $\varphi = \G(\sim\!\mathit{mention} \vee \Fb_5)$, with $\Fb_k = \Fb(\mathit{rage},\mathit{turnEnd},k)$. Some steps of the exploration:
+\begin{align*}
+\prog(\varphi,\{\mathit{mention}\}) &= \prog({\sim}\mathit{mention} \vee \Fb_5,\{\mathit{mention}\}) \wedge \varphi = (\ffo \vee \Fb_5) \wedge \varphi = \varphi \wedge \Fb_5\\
+\prog(\varphi \wedge \Fb_5,\{\mathit{turnEnd}\}) &= (\tto \vee \Fb_4) \wedge \varphi \wedge \Fb_4 = \varphi \wedge \Fb_4\\
+\prog(\varphi \wedge \Fb_4,\{\mathit{mention}\}) &= \varphi \wedge \Fb_5 \wedge \Fb_4 = \varphi \wedge \Fb_4 \quad\text{(subsumption: the earlier deadline stays)}\\
+\prog(\varphi \wedge \Fb_4,\{\mathit{rage}\}) &= (\tto \vee \tto) \wedge \varphi \wedge \tto = \varphi\\
+\prog(\varphi \wedge \Fb_1,\{\mathit{turnEnd}\}) &= \tto \wedge \varphi \wedge \ffo = \ffo
+\end{align*}
+Note that $\prog(\Fb_k,\{\mathit{rage},\mathit{turnEnd}\}) = \tto$: an impolite root span counts as an answer in time, as in the hand-written monitor.
+
+\paragraph{States and verdicts.} The exploration reaches seven residuals:
+\[
+\begin{array}{clc}
+\text{state} & \text{residual} & \eot \ / \ V\\\hline
+0 & \varphi & \mathit{true} \ / \ \mathtt{True}\\
+k \in \{1,\ldots,5\} & \varphi \wedge \Fb_{6-k} & \mathit{false} \ / \ \mathtt{Undecided}\\
+6 & \ffo & \text{---} \ / \ \mathtt{False}
+\end{array}
+\]
+They correspond to the states of the hand-written monitor: state $0$ is $\mathtt{isRagePending} = \mathit{false}$, state $k \in \{1,\ldots,5\}$ is $\mathtt{isRagePending} = \mathit{true}$ with $\mathtt{turnsToRage} = 6-k$, and state $6$ is the timeout ($\mathtt{turnsToRage} = 0$).
+
+\paragraph{Transitions.} With $s$ the span carried by the message:
+\[
+\begin{array}{lll}
+\text{state} & \texttt{spanStart} & \texttt{spanEnd}\\\hline
+0 & 1 \text{ if } \mathit{mention}(s), \text{ else } 0 & 0\\
+k \in \{1,\ldots,5\} & k & 0 \text{ if } \mathit{rage}(s), \text{ else } k{+}1 \text{ if } \mathit{turnEnd}(s), \text{ else } k\\
+6 & 6 & 6
+\end{array}
+\]
+Predicates that do not change the target are not evaluated: in state $0$, \texttt{spanEnd} messages do not call \texttt{isBotRageSpan}, so the LLM (or the tool-name check) is only consulted when a mention is pending.
+
+\paragraph{Generated module.} An excerpt of the output of \texttt{synth.py}:
+\begin{verbatim}
+omod BOMBADIL-SYNTH is
+  pr BOMBADIL-ATOMS .
+  class Monitor | state : Nat .
+  op initConfig : Oid -> Configuration .
+  eq initConfig(M) = < M : Monitor | state : 0 > .
+  --- state 0: [](~ mention \/ Fb(rage, turnEnd, 5))  [True]
+  rl [start-0] : spanStart(M, S) < M : Monitor | state : 0 >
+    => < M : Monitor | state : (if isBombadilSpan(S) then 1 else 0 fi) > .
+  rl [end-0] : spanEnd(M, S) < M : Monitor | state : 0 >
+    => < M : Monitor | state : 0 > .
+  --- state 1: [](~ mention \/ Fb(rage, turnEnd, 5))
+  ---          /\ Fb(rage, turnEnd, 5)  [Undecided]
+  rl [start-1] : spanStart(M, S) < M : Monitor | state : 1 >
+    => < M : Monitor | state : 1 > .
+  rl [end-1] : spanEnd(M, S) < M : Monitor | state : 1 >
+    => < M : Monitor | state : (if isBotRageSpan(S) then 0
+                     else (if isRootSpan(S) then 2 else 1 fi) fi) > .
+  ...  --- states 2-5 analogous; state 6 (ff) loops
+endom
+
+omod BOMBADIL-SYNTH-PROPS is
+  pr BOMBADIL-SYNTH .
+  inc SATISFACTION .
+  subsort Configuration < State .
+  op bombadilSynthSatisfied : -> Prop [ctor] .
+  var M : Oid . var C : Configuration .
+  eq < M : Monitor | state : 0 > C |= bombadilSynthSatisfied = true .
+  eq < M : Monitor | state : 6 > C |= bombadilSynthSatisfied = false .
+  --- states 1-5: no equation, i.e. Undecided
+endom
+\end{verbatim}
+
+\paragraph{A run.} A conversation in which the user mentions Bombadil three times; after the third mention, lotrbot never answers impolitely:
+\[
+\begin{array}{rllcc}
+ & \text{message} & \at & \text{state} & \text{verdict}\\\hline
+ & & & 0 & \mathtt{True}\\
+1 & \texttt{spanStart} \text{ of a user message mentioning Bombadil} & \{\mathit{mention}\} & 1 & \mathtt{Undecided}\\
+2 & \texttt{spanEnd} \text{ of the root span (end of turn)} & \{\mathit{turnEnd}\} & 2 & \mathtt{Undecided}\\
+3 & \texttt{spanStart} \text{ of a second mention} & \{\mathit{mention}\} & 2 & \mathtt{Undecided}\\
+4 & \texttt{spanEnd} \text{ of the impolite answer} & \{\mathit{rage}\} & 0 & \mathtt{True}\\
+5 & \texttt{spanStart} \text{ of a third mention} & \{\mathit{mention}\} & 1 & \mathtt{Undecided}\\
+6\text{--}9 & \texttt{spanEnd} \text{ of four root spans} & \{\mathit{turnEnd}\} & 2,3,4,5 & \mathtt{Undecided}\\
+10 & \texttt{spanEnd} \text{ of a fifth root span} & \{\mathit{turnEnd}\} & 6 & \mathtt{False}
+\end{array}
+\]
+Step 3 shows the subsumption equation: the pending deadline is not restarted. From step 10 on, the verdict is \texttt{False} for good (Theorem~\ref{thm:verdicts}). By Theorem~\ref{thm:module}, the states are those of $\prog^*$ on the events of the run, and \texttt{equivcheck.py} confirms that the hand-written monitor gives the same verdicts.
+
+\section{Termination of the generator and cost per event}
+
+\begin{remark}
+Theorems~\ref{thm:verdicts} and~\ref{thm:module} only need that the exploration \emph{terminates}; they do not depend on how many states are found. Termination holds when the residuals reachable from $\varphi$ are finitely many modulo the simplification equations. Every residual is a positive Boolean combination of $\tto$, $\ffo$, atoms and the temporal subformulas of $\varphi$, with $\Fb$ bounds at most those of $\varphi$; this set is finite, but without a canonical Boolean normal form the nesting of $\wedge$ and $\vee$ could in principle grow. Two options: (a) normalize residuals to a canonical form modulo propositional equivalence (e.g.\ disjunctive normal form with absorption, as in the rewriting-based monitors of Ro\c{s}u and Havelund), which makes the set finite for every formula; or (b) keep the current simplifications and let the generator fail when it exceeds a bound. In the experiments, the formulas tried produce between 2 and 7 states. The derived rule for $\Fb$ matters here: progressing the unfolded Bombadil formula yields 33 states, because LTL cannot merge two pending obligations with different deadlines, whereas the derived rule and the subsumption equation yield the 7 states of the hand-written monitor. Once the module is generated, each event costs one rule application plus the evaluation of at most $|\mathit{AP}|$ predicates: constant work per event.
+\end{remark}
+
+\section{Mechanical checks performed}\label{sec:checks}
+
+\begin{itemize}
+\item \textbf{Exhaustive equivalence with the hand-written monitor} (\texttt{equivcheck.py}). The reachable part of the product of \texttt{BOMBADIL-BOUNDED-RESPONSE} (as reconstructed from the paper) and the generated \texttt{BOMBADIL-SYNTH} was explored with every message kind and every combination of atoms: 11 product states, 66 transitions, no state with different verdicts. Since both monitors depend on spans only through the predicates \texttt{isBombadilSpan}, \texttt{isBotRageSpan} and \texttt{isRootSpan}, and the exploration allows any order of messages, this proves that both monitors give the same verdict after every message of every trace.
+\item \textbf{Random differential testing} (\texttt{difftest.py}): 200 traces, 3,170 messages, no mismatch.
+\item \textbf{Derived rule for $\Fb$ against its unfolding} (\texttt{fbcheck.py}). For $n = 1, \ldots, 5$ and the formulas $\Fb(\mathit{rage},\mathit{turnEnd},n)$ and $\G(\mathit{mention} \to \Fb(\mathit{rage},\mathit{turnEnd},n))$, the pairs of residuals (derived rule, unfolded formula) reachable with every event were explored until a fixpoint: 97 pairs, all with the same verdict. Hence both give the same verdict on every trace.
+\item \textbf{Equivalence with the unfolded formula, end to end}: generating the module from the unfolded Bombadil formula (33 states) and running \texttt{equivcheck.py} against the hand-written monitor gives 37 product states and no mismatch.
+\end{itemize}
+
+\noindent Both checks rely on simplified stand-ins for the OTel modules and for the definition of the predicates (\texttt{stubs.maude}); they must be repeated with the modules of the repository.
+
+\end{document}
