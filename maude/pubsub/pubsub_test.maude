@@ -62,12 +62,15 @@ mod TEST is
                                         log : noEvents > .
 
  *** One worker process (subscriber client) per subscription, with the
- *** default flow control (1000 messages); its threads are the workers
+ *** default flow control (1000 messages) and the initial lease extension
+ *** deadline of the client (10 s); its threads are the workers
  ops clients workers : -> Configuration .
  eq clients = < client(0) : Client | subscription : subscription(0), queue : noHeld,
-                                     maxMessages : 1000, inFlight : 0, drops : noDrops >
+                                     maxMessages : 1000, inFlight : 0, drops : noDrops,
+                                     extensionDeadline : 10000 >
               < client(1) : Client | subscription : subscription(1), queue : noHeld,
-                                     maxMessages : 1000, inFlight : 0, drops : noDrops > .
+                                     maxMessages : 1000, inFlight : 0, drops : noDrops,
+                                     extensionDeadline : 10000 > .
  eq workers = < worker(0) : Worker | client : client(0), status : idle >
               < worker(1) : Worker | client : client(0), status : idle >
               < worker(2) : Worker | client : client(1), status : idle > .
@@ -147,6 +150,11 @@ mod TEST is
  eq slow(N) = scenario(N, fixed, < publisher(0) : Publisher |
                                    outbox : pub(topic(0), payload, attrs("a", "api", "1.0"), 0) >,
                        slowHandler0 handler1) .
+
+ *** The same system where acks are never lost (to isolate other faults)
+ op noAckLoss : System -> System .
+ eq noAckLoss({ < env : Env | ackLossWeight : R:Float, AS:AttributeSet > C:Configuration })
+  = { < env : Env | ackLossWeight : 0.0, AS:AttributeSet > C:Configuration } .
 endm
 
 *** Try for instance: rew init(0) .  or  rew initSim(0, 1) .

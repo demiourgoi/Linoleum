@@ -29,6 +29,10 @@
 ***  - Relé's Callback acks undecodable and filtered messages, acks
 ***    successfully processed ones, and does neither ack nor nack when the
 ***    handler raises (UnrecoverableMiddleWare acks UnrecoverableException).
+***  - The client extends leases with its own deadline: the 99th percentile
+***    of the time taken to ack, between 10 and 600 s (10 s at start). After
+***    sending an ack (or a nack) it stops extending the lease, so a lost ack
+***    leads to a redelivery after that deadline.
 ***  - Relé does not configure FlowControl, so the client keeps extending the
 ***    lease of a message it holds (also after a failure, since there is no
 ***    nack) up to max_lease_duration (1 hour by default). Pub/Sub redelivers
@@ -242,9 +246,12 @@ omod PUBSUB-SYNTAX is
  *** that is FlowControl.max_messages, 1000 by default, not configurable in Relé;
  *** leases them from their arrival, and queues them until a thread is
  *** free. A message stops counting when its ack is sent or, if the handler
- *** failed, when the client drops it after max_lease_duration.
+ *** failed, when the client drops it after max_lease_duration. Leases are
+ *** extended with extensionDeadline (ms): the 99th percentile of ack times,
+ *** between 10 and 600 s.
  class Client | subscription : SubscriptionName, queue : HeldQueue,
-                maxMessages : Nat, inFlight : Nat, drops : DropSet .
+                maxMessages : Nat, inFlight : Nat, drops : DropSet,
+                extensionDeadline : Nat .
  class Worker | client : ClientId, status : WorkerStatus .
  *** Global Relé settings: FILTER_SUBS_BY, UnrecoverableMiddleWare in
  *** MIDDLEWARE, the retry policy of the application (kinds of exception
@@ -270,6 +277,9 @@ omod PUBSUB-SYNTAX is
  msg ack : SubscriptionName Value Nat -> Msg [ctor] .
  *** nack(subscription, messageId, delivery attempt being nacked)
  msg nack : SubscriptionName Value Nat -> Msg [ctor] .
+ *** The client stops extending the lease of a delivery, which then expires
+ *** at the given time at the latest
+ msg stopExtending : SubscriptionName Value Nat Nat -> Msg [ctor] .
  *** Message that will be received at the given time
  op _at_ : Msg Nat -> Msg [ctor] .
 
@@ -289,7 +299,7 @@ omod PUBSUB-SEMANTICS is
  var  CL : ClientId .
  var  HQ : HeldQueue .
  var  DR : DropSet .
- vars IF MM TR : Nat .
+ vars IF MM TR ED : Nat .
  var  RK : ErrorKindSet .
  vars U NT : Bool .
  var  H : HandlerId .
@@ -323,6 +333,13 @@ omod PUBSUB-SEMANTICS is
  op remove : Backlog Value Nat -> Backlog .
  ceq remove(B [J, leased(T), N], MID, N) = B if msgId(J) == MID .
  eq remove(B, MID, N) = B [owise] .
+
+ *** Lease of a delivery that the client no longer extends: it expires at
+ *** time T at the latest
+ op shorten : Backlog Value Nat Nat -> Backlog .
+ ceq shorten(B [J, leased(T'), N], MID, N, T) = B [J, leased(min(T, T')), N]
+  if msgId(J) == MID .
+ eq shorten(B, MID, N, T) = B [owise] .
 
  *** NACK of a delivery at time T: its lease ends and the message is
  *** redelivered after the backoff of the retry policy; late NACKs are lost
@@ -436,6 +453,10 @@ omod PUBSUB-SEMANTICS is
     < clock : Clock | >
     fanout(SS, envelope(N, D, A, T)) .
 
+ eq stopExtending(SN, MID, N, T)
+    < SN : Subscription | backlog : B >
+  = < SN : Subscription | backlog : shorten(B, MID, N, T) > .
+
  eq toSub(SN, J)
     < SN : Subscription | backendFilter : C, backlog : B >
   = < SN : Subscription | backendFilter : C, backlog : admit(J, C, B) > .
@@ -444,14 +465,15 @@ omod PUBSUB-SEMANTICS is
  *** subscription with room for it (it guarantees neither order nor which
  *** client gets it). The lease starts on arrival: the client keeps it
  *** alive for maxLease, after which Pub/Sub redelivers the message once
- *** the last extension (ackDeadline) expires. Time spent waiting in the
- *** client queue counts.
+ *** the last extension (extensionDeadline) expires. Time spent waiting in
+ *** the client queue counts.
  crl [pull] :
      < SN : Subscription | backlog : B [J, available, N] >
-     < CL : Client | subscription : SN, queue : HQ, maxMessages : MM, inFlight : IF >
-     < rele : Rele | ackDeadline : AD, maxLease : ML >
+     < CL : Client | subscription : SN, queue : HQ, maxMessages : MM, inFlight : IF,
+                     extensionDeadline : ED >
+     < rele : Rele | maxLease : ML >
      < clock : Clock | now : T >
-  => < SN : Subscription | backlog : B [J, leased(T + ML + AD), s N] >
+  => < SN : Subscription | backlog : B [J, leased(T + ML + ED), s N] >
      < CL : Client | queue : HQ ; held(J, s N, T), inFlight : s IF >
      < rele : Rele | >
      < clock : Clock | >
@@ -490,8 +512,12 @@ omod PUBSUB-SEMANTICS is
  *****************************************
 
  *** Sending an ack: it reaches Pub/Sub after the ack latency
- op sendAck : SubscriptionName JSON Nat Nat Interval Seed -> Msg .
- eq sendAck(SN, J, N, T, DI, S) = ack(SN, msgId(J), N) at (T + sample(DI, S)) .
+ *** The client stops extending the lease at once, so if the ack is lost
+ *** the lease expires after the extension deadline ED
+ op sendAck : SubscriptionName JSON Nat Nat Interval Seed Nat -> Configuration .
+ eq sendAck(SN, J, N, T, DI, S, ED)
+  = (ack(SN, msgId(J), N) at (T + sample(DI, S)))
+    stopExtending(SN, msgId(J), N, T + ED) .
 
  *** Sending a NACK (from a custom middleware): same latency as an ack
  op sendNack : SubscriptionName JSON Nat Nat Interval Seed -> Msg .
@@ -500,7 +526,7 @@ omod PUBSUB-SEMANTICS is
  *** json.loads fails: the message is acked and lost
  crl [undecodable] :
      < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
-     < CL : Client | subscription : SN, inFlight : s IF >
+     < CL : Client | subscription : SN, inFlight : s IF, extensionDeadline : ED >
      < H : Handler | subscription : SN, log : L >
      < env : Env | ackLatency : DI, seed : S >
      < clock : Clock | now : T >
@@ -509,14 +535,14 @@ omod PUBSUB-SEMANTICS is
      < H : Handler | log : L | undecodable(msgId(J), attributes(J), N, T0, T) >
      < env : Env | seed : next(S) >
      < clock : Clock | >
-     sendAck(SN, J, N, T, DI, S)
+     sendAck(SN, J, N, T, DI, S, ED)
   if T1 <= T /\ data(J) == corrupt .
 
  *** filter_by (or FILTER_SUBS_BY) returns False: the handler is not
  *** called, returns None and the message is acked
  crl [client-filtered] :
      < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
-     < CL : Client | subscription : SN, inFlight : s IF >
+     < CL : Client | subscription : SN, inFlight : s IF, extensionDeadline : ED >
      < H : Handler | subscription : SN, filter : C, log : L >
      < rele : Rele | filterSubsBy : G >
      < env : Env | ackLatency : DI, seed : S >
@@ -527,12 +553,12 @@ omod PUBSUB-SEMANTICS is
      < rele : Rele | >
      < env : Env | seed : next(S) >
      < clock : Clock | >
-     sendAck(SN, J, N, T, DI, S)
+     sendAck(SN, J, N, T, DI, S, ED)
   if T1 <= T /\ data(J) =/= corrupt /\ not holds(J, effective(C, G)) .
 
  crl [handler-ok] :
      < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
-     < CL : Client | subscription : SN, inFlight : s IF >
+     < CL : Client | subscription : SN, inFlight : s IF, extensionDeadline : ED >
      < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
      < rele : Rele | filterSubsBy : G >
      < env : Env | ackLatency : DI, seed : S >
@@ -543,7 +569,7 @@ omod PUBSUB-SEMANTICS is
      < rele : Rele | >
      < env : Env | seed : next(S) >
      < clock : Clock | >
-     sendAck(SN, J, N, T, DI, S)
+     sendAck(SN, J, N, T, DI, S, ED)
   if T1 <= T /\ callsHandler(J, C, G) /\ not holds(J, I) .
 
  *** UnrecoverableException: acked if UnrecoverableMiddleWare is installed,
@@ -553,7 +579,8 @@ omod PUBSUB-SEMANTICS is
  *** message is held until the client drops it
  crl [handler-unrecoverable] :
      < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
-     < CL : Client | subscription : SN, inFlight : s IF, drops : DR >
+     < CL : Client | subscription : SN, inFlight : s IF, drops : DR,
+                     extensionDeadline : ED >
      < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
      < rele : Rele | filterSubsBy : G, unrecoverableMiddleware : M, retryOn : RK,
                      maxLease : ML >
@@ -566,13 +593,15 @@ omod PUBSUB-SEMANTICS is
      < rele : Rele | >
      < env : Env | seed : next(S) >
      < clock : Clock | >
-     (if M then sendAck(SN, J, N, T, DI, S)
+     (if M then sendAck(SN, J, N, T, DI, S, ED)
       else if U then sendNack(SN, J, N, T, DI, S) else none fi fi)
   if T1 <= T /\ callsHandler(J, C, G) /\ holds(J, I) /\ U := unrecoverable in RK .
 
  **************
  *** Faults ***
  **************
+
+ *** A fault with weight 0.0 is disabled, also when model checking
 
  *** Transient exception in the handler: NACKed if the application retries
  *** transient errors (the client releases it at once); otherwise no ack,
@@ -593,16 +622,19 @@ omod PUBSUB-SEMANTICS is
      < clock : Clock | >
      (if NT then sendNack(SN, J, N, T, DI, S) else none fi)
   if T1 <= T /\ callsHandler(J, C, G) /\ not holds(J, I) /\ NT := transient in RK
+     /\ R > 0.0
   [metadata "R"] .
 
  *** The ack does not reach Pub/Sub (acks are best effort without exactly
- *** once delivery): the message stays leased until its lease expires and
- *** is then redelivered, so it is processed twice
- rl [ack-lost] :
-    < env : Env | faults : s K, ackLossWeight : R >
-    ack(SN, MID, N)
- => < env : Env | faults : K >
-    [metadata "R"] .
+ *** once delivery): since the client no longer extends the lease, it
+ *** expires after the extension deadline and the message is redelivered,
+ *** so it is processed twice
+ crl [ack-lost] :
+     < env : Env | faults : s K, ackLossWeight : R >
+     ack(SN, MID, N)
+  => < env : Env | faults : K >
+  if R > 0.0
+  [metadata "R"] .
 
  *** The lease extensions of the client do not reach Pub/Sub: the lease
  *** expires ackDeadline after the delivery even if the client still holds
@@ -619,7 +651,7 @@ omod PUBSUB-SEMANTICS is
      < rele : Rele | >
      < env : Env | faults : K >
      < clock : Clock | >
-  if IF < MM
+  if IF < MM /\ R > 0.0
   [metadata "R"] .
 endom
 

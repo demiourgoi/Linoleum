@@ -2,7 +2,7 @@
 %% Rule names of pubsub.maude are shown in square brackets.
 %% Checked against the sources of Relé 1.17.2 and google-cloud-pubsub.
 flowchart TD
-    PUB(["rele.publish: adds published_at"]) --> BF{"Passes backend_filter_by?"}
+    PUB(["rele.publish: adds published_at [publish]"]) --> BF{"Passes backend_filter_by?"}
     BF -- "No" --> BFACK(["Acknowledged by Pub/Sub itself: END"])
     BF -- "Yes" --> SEND(["Pub/Sub delivers the message<br/>(delivery_attempt = n only with a<br/>dead_letter_policy, empty otherwise)"])
 
@@ -11,12 +11,12 @@ flowchart TD
     FC -- "Yes" --> RECV["The client receives the message [pull]<br/>and leases it from its arrival,<br/>extending the lease automatically"]
     RECV --> QUEUE["Waits in the client queue (FIFO)<br/>until one of the THREADS_PER_SUBSCRIPTION<br/>threads is free [dispatch]"]
     QUEUE --> DEC{"json.loads?"}
-    DEC -- "Fails" --> ACK
+    DEC -- "Fails [undecodable]" --> ACK
     DEC -- "OK" --> FIL{"filter_by or FILTER_SUBS_BY?"}
-    FIL -- "False: handler not called" --> ACK
+    FIL -- "False: handler not called<br/>[client-filtered]" --> ACK
     FIL -- "True" --> HAND{"Handler"}
-    HAND -- "Returns" --> ACK
-    HAND -- "UnrecoverableException" --> UM{"UnrecoverableMiddleWare?<br/>(older apps; not installed<br/>in newer ones)"}
+    HAND -- "Returns [handler-ok]" --> ACK
+    HAND -- "UnrecoverableException<br/>[handler-unrecoverable]" --> UM{"UnrecoverableMiddleWare?<br/>(older apps; not installed<br/>in newer ones)"}
     UM -- "Yes" --> ACK
     UM -- "No" --> MW
     HAND -- "Any other exception [handler-error]" --> MW
@@ -25,15 +25,15 @@ flowchart TD
     MW -- "Yes" --> NACK["Sends NACK [nack]: the lease and the<br/>max_messages slot are released at once"]
     NACK --> RP
 
-    ACK["Sends ACK"] --> ACKOK{"Does the ACK reach Pub/Sub?<br/>(best effort without exactly-once)"}
-    ACKOK -- "Yes" --> DONE(["Message removed: END"])
-    ACKOK -- "No [ack-lost]" --> HOLD2["The lease stays alive<br/>until it expires"]
+    ACK["Sends ACK: the client stops<br/>extending the lease"] --> ACKOK{"Does the ACK reach Pub/Sub?<br/>(best effort without exactly-once)"}
+    ACKOK -- "Yes [ack]" --> DONE(["Message removed: END"])
+    ACKOK -- "No [ack-lost]" --> HOLD2["No more extensions: the lease expires<br/>after the client deadline (10 to 600 s)"]
 
-    HOLD["Neither ACK nor NACK: Relé never NACKs.<br/>The client keeps extending the lease and<br/>the message keeps its max_messages slot<br/>up to max_lease_duration (1 h by default)<br/>counted from its arrival at the client"] --> EXP
+    HOLD["Neither ACK nor NACK: Relé never NACKs.<br/>The client keeps extending the lease and<br/>the message keeps its max_messages slot<br/>up to max_lease_duration (1 h by default)<br/>counted from its arrival at the client,<br/>then stops extending it"] --> EXP
     HOLD2 --> EXP
     RECV -. "Lease extensions are lost<br/>[pull-lease-lost]" .-> EXP
 
-    EXP{{"The ackDeadline expires in Pub/Sub"}} --> RP{"retry_policy?"}
+    EXP{{"The lease expires in Pub/Sub: last extension<br/>plus the client deadline (p99 of handler times,<br/>10 to 600 s; ACK_DEADLINE only applies<br/>if no extension arrives)"}} --> RP{"retry_policy?"}
     RP -- "No" --> R0["Redelivered as soon as possible"]
     RP -- "Yes" --> R1["Waits for an exponential backoff<br/>between minimum_backoff and maximum_backoff"]
     R0 --> DLQ

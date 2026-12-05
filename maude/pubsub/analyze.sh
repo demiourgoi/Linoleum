@@ -20,14 +20,14 @@ echo "== ...but not within 150 ms (false)"
 umaudemc check $M 'init(0)' 'cHandledWithin(150)' 2>/dev/null | head -1
 echo "== With up to two faults delivery is still guaranteed (true)"
 umaudemc check $M 'small(2)' '<> [] smallHandled'
-echo "== ...but a failed or unacked message is only redelivered after max_lease_duration (false)"
+echo "== ...but a message whose handler failed is only redelivered after max_lease_duration (false)"
 umaudemc check $M 'small(1)' '[] before(3600000)' 2>/dev/null | head -1
-echo "== With one fault (a lost ack) duplicates are possible (false)"
-umaudemc check $M 'small(1)' '[] ~ someDuplicate' 2>/dev/null | head -1
-echo "== With handlers faster than the ack deadline, no duplicate appears within the first hour (true)"
-umaudemc check $M 'small(1)' '[] (before(3600000) -> ~ someDuplicate)' 2>/dev/null | head -1
-echo "== A handler slower than the ack deadline is duplicated within the hour if its lease extensions are lost (false)"
-umaudemc check $M 'slow(1)' '[] (before(3600000) -> ~ someDuplicate)' 2>/dev/null | head -1
+echo "== With one fault, a lost ack causes a duplicate within a minute (false)"
+umaudemc check $M 'small(1)' '[] ~ (someDuplicate /\ before(60000))' 2>/dev/null | head -1
+echo "== Without lost acks, lost lease extensions cause no duplicate with handlers faster than the ack deadline (true)"
+umaudemc check $M 'noAckLoss(small(1))' '[] ~ someDuplicate' 2>/dev/null | head -1
+echo "== ...but a handler slower than the ack deadline is duplicated if its lease extensions are lost (false)"
+umaudemc check $M 'noAckLoss(slow(1))' '[] ~ someDuplicate' 2>/dev/null | head -1
 echo "== An older application (Relé alone) does not process a failed message again within a minute (false)"
 umaudemc check $M 'small(1)' 'aRetriedWithin(60000)' 2>/dev/null | head -1
 echo "== A newer application, which NACKs the errors that retrying can fix, does (true)"
