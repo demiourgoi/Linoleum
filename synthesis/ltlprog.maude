@@ -1,0 +1,80 @@
+fmod LTL-PROG is
+  protecting NAT .
+  sorts Atom AtomSet Form Verdict .
+  subsort Atom < AtomSet .
+  subsort Atom < Form .
+  --- atoms of the Bombadil example (in Linoleum: predicates over spanStart/spanEnd)
+  ops mention rage turnEnd : -> Atom [ctor] .
+  op none : -> AtomSet [ctor] .
+  op __ : AtomSet AtomSet -> AtomSet [ctor assoc comm id: none] .
+  op _in_ : Atom AtomSet -> Bool .
+  var A : Atom . var S : AtomSet .
+  eq A in A S = true .
+  eq A in S = false [owise] .
+
+  --- LTL in negation normal form, with the syntax of Maude's LTL module
+  ops tt ff : -> Form [ctor] .
+  op ~_ : Atom -> Form [ctor prec 53] .
+  op _/\_ : Form Form -> Form [ctor assoc comm prec 55] .
+  op _\/_ : Form Form -> Form [ctor assoc comm prec 59] .
+  --- O: strong next, []: always, <>: eventually, U: until, R: release, W: weak until
+  op O_ : Form -> Form [ctor prec 53] .
+  op []_ : Form -> Form [ctor prec 53] .
+  op <>_ : Form -> Form [ctor prec 53] .
+  op _U_ : Form Form -> Form [ctor prec 63] .
+  op _R_ : Form Form -> Form [ctor prec 63] .
+  op _W_ : Form Form -> Form [ctor prec 63] .
+  op _->_ : Atom Form -> Form [prec 65] .
+  vars P Q : Form . vars Q' T : Atom . var N : NzNat .
+  eq A -> P = ~ A \/ P .
+
+  --- bounded response is not a new operator: it abbreviates nested untils
+  --- Fb(q, t, n): q holds before the n-th occurrence of t
+  --- Fb(q, t, n) abbreviates the LTL formula unfold(Fb(q, t, n)); the monitor
+  --- uses the derived progression rule below, which keeps one counter
+  op Fb : Atom Atom NzNat -> Form [ctor] .
+  op unfold : Form -> Form .
+  eq unfold(Fb(Q', T, 1)) = (~ T) U Q' .
+  eq unfold(Fb(Q', T, s N)) = (~ T) U (Q' \/ (T /\ O unfold(Fb(Q', T, N)))) .
+  --- the earlier deadline subsumes the later one
+  var N' : NzNat .
+  eq Fb(Q', T, N) /\ Fb(Q', T, N') = Fb(Q', T, min(N, N')) .
+
+  --- simplification
+  eq tt /\ P = P .  eq ff /\ P = ff .  eq P /\ P = P .
+  eq tt \/ P = tt . eq ff \/ P = P .   eq P \/ P = P .
+
+  --- progression (formula derivative)
+  op prog : Form AtomSet -> Form .
+  eq prog(tt, S) = tt .
+  eq prog(ff, S) = ff .
+  eq prog(A, S) = if A in S then tt else ff fi .
+  eq prog(~ A, S) = if A in S then ff else tt fi .
+  eq prog(P /\ Q, S) = prog(P, S) /\ prog(Q, S) .
+  eq prog(P \/ Q, S) = prog(P, S) \/ prog(Q, S) .
+  eq prog(O P, S) = P .
+  eq prog([] P, S) = prog(P, S) /\ [] P .
+  eq prog(<> P, S) = prog(P, S) \/ <> P .
+  eq prog(P U Q, S) = prog(Q, S) \/ (prog(P, S) /\ (P U Q)) .
+  eq prog(P W Q, S) = prog(Q, S) \/ (prog(P, S) /\ (P W Q)) .
+  eq prog(P R Q, S) = prog(Q, S) /\ (prog(P, S) \/ (P R Q)) .
+  eq prog(Fb(Q', T, N), S) =
+     if Q' in S then tt
+     else if T in S then (if N == 1 then ff else Fb(Q', T, sd(N, 1)) fi)
+          else Fb(Q', T, N) fi fi .
+
+  --- end-of-trace evaluation (finite-trace LTL: strong next and until)
+  op eot : Form -> Bool .
+  eq eot(tt) = true .   eq eot(ff) = false .
+  eq eot(A) = false .   eq eot(~ A) = false .
+  eq eot(P /\ Q) = eot(P) and eot(Q) .
+  eq eot(P \/ Q) = eot(P) or eot(Q) .
+  eq eot(O P) = false . eq eot([] P) = true . eq eot(<> P) = false .
+  eq eot(P U Q) = false . eq eot(P W Q) = true . eq eot(P R Q) = true .
+  eq eot(Fb(Q', T, N)) = false .
+
+  ops True False Undecided : -> Verdict [ctor] .
+  op verdict : Form -> Verdict .
+  eq verdict(ff) = False .
+  eq verdict(P) = if eot(P) then True else Undecided fi [owise] .
+endfm
