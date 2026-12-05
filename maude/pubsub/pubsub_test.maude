@@ -72,15 +72,20 @@ mod TEST is
               < worker(1) : Worker | client : client(0), status : idle >
               < worker(2) : Worker | client : client(1), status : idle > .
 
- *** Relé settings; settings(NK): a custom middleware NACKs the failures
- *** of the kinds in NK (noKinds: Relé alone, as in older applications)
- op settings : -> Object .
- eq settings = settings(noKinds) .
+ *** Relé settings. settings(M, RK): UnrecoverableMiddleWare installed or
+ *** not, and the kinds of exception that the application retries with a
+ *** NACK. Older applications: Relé alone with its default middlewares;
+ *** newer ones: no UnrecoverableMiddleWare, and a custom middleware that
+ *** NACKs the exceptions for which retrying can help.
+ ops settings oldApp newApp : -> Object .
+ eq settings = oldApp .
+ eq oldApp = settings(true, noKinds) .
+ eq newApp = settings(false, transient) .
 
- op settings : ErrorKindSet -> Object .
- eq settings(NK:ErrorKindSet)
-  = < rele : Rele | filterSubsBy : noFilter, unrecoverableMiddleware : true,
-                    nackOn : NK:ErrorKindSet, ackDeadline : 60000, maxLease : 3600000 > .
+ op settings : Bool ErrorKindSet -> Object .
+ eq settings(M:Bool, RK:ErrorKindSet)
+  = < rele : Rele | filterSubsBy : noFilter, unrecoverableMiddleware : M:Bool,
+                    retryOn : RK:ErrorKindSet, ackDeadline : 60000, maxLease : 3600000 > .
 
  *** scenario(N, S, Pubs): publishers Pubs, at most N faults, seed S
  op scenario : Nat Seed Configuration -> System .
@@ -126,10 +131,9 @@ mod TEST is
  op smallSim : Nat Nat -> System .
  eq smallSim(N, K) = scenario(N, seed(K), smallPubs) .
 
- *** Small scenario of a newer application whose custom middleware NACKs
- *** transient errors
- op smallNack : Nat -> System .
- eq smallNack(N) = scenario(N, fixed, smallPubs, handler0 handler1, settings(transient)) .
+ *** Small scenario of a newer application
+ op smallNewApp : Nat -> System .
+ eq smallNewApp(N) = scenario(N, fixed, smallPubs, handler0 handler1, newApp) .
 
  *** A handler slower than the ack deadline (60 s): if the lease
  *** extensions are lost the message is redelivered while being processed

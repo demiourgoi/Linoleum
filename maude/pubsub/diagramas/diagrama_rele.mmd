@@ -20,8 +20,8 @@ flowchart TD
     UM -- "Yes" --> ACK
     UM -- "No" --> MW
     HAND -- "Any other exception [handler-error]" --> MW
-    MW{"Does the custom middleware<br/>(post_process_message_failure)<br/>think retrying can help?<br/>e.g. connection error: yes;<br/>500 from another service: usually no"}
-    MW -- "No (e.g. Relé alone)" --> HOLD
+    MW{"Retry policy of the application:<br/>can retrying help?<br/>e.g. connection error: yes;<br/>500 from another service: usually no<br/>(custom middleware in newer apps)"}
+    MW -- "No, or Relé alone (older apps)" --> HOLD
     MW -- "Yes" --> NACK["Sends NACK [nack]: the lease and the<br/>max_messages slot are released at once"]
     NACK --> RP
 
