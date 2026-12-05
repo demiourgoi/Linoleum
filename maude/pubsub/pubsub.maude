@@ -36,9 +36,13 @@
 ***  - With a RetryPolicy, redeliveries after an expired ack deadline wait for
 ***    an exponential backoff between minimum_backoff and maximum_backoff.
 ***
-*** Newer applications may install a custom middleware that NACKs some
-*** exceptions in post_process_message_failure: the lease is released at
-*** once and the retry policy decides when the message is redelivered.
+*** Retry policy of the application: when the handler raises an exception,
+*** the application may NACK it if it believes that retrying can help, for
+*** instance a connection error, but not a 500 from another service that will
+*** usually keep failing. Newer applications implement this in a custom
+*** middleware (post_process_message_failure); Relé alone never NACKs.
+*** On a NACK the lease is released at once and the retry_policy of the
+*** subscription decides when the message is redelivered.
 ***
 *** Faults (each one decided once per message): transient exceptions in the
 *** handler, acks that do not reach Pub/Sub, and lease extensions that do
@@ -190,8 +194,9 @@ omod PUBSUB-DATA is
  op noDrops : -> DropSet [ctor] .
  op __ : DropSet DropSet -> DropSet [ctor assoc comm id: noDrops] .
 
- *** Kinds of handler failure, and the set of kinds that a custom
- *** middleware NACKs (empty for Relé alone)
+ *** Kinds of exception raised by handlers (transient: retrying may fix
+ *** it, e.g. a connection error; unrecoverable: UnrecoverableException),
+ *** and the set of kinds that the application retries with a NACK
  sorts ErrorKind ErrorKindSet .
  subsort ErrorKind < ErrorKindSet .
  ops transient unrecoverable : -> ErrorKind [ctor] .
@@ -242,10 +247,11 @@ omod PUBSUB-SYNTAX is
                 maxMessages : Nat, inFlight : Nat, drops : DropSet .
  class Worker | client : ClientId, status : WorkerStatus .
  *** Global Relé settings: FILTER_SUBS_BY, UnrecoverableMiddleWare in
- *** MIDDLEWARE, the kinds of failure NACKed by a custom middleware,
- *** ACK_DEADLINE and the max_lease_duration of the client, both in ms
+ *** MIDDLEWARE, the retry policy of the application (kinds of exception
+ *** it NACKs; noKinds for Relé alone), ACK_DEADLINE and the
+ *** max_lease_duration of the client, both in ms
  class Rele | filterSubsBy : Cond, unrecoverableMiddleware : Bool,
-              nackOn : ErrorKindSet, ackDeadline : Nat, maxLease : Nat .
+              retryOn : ErrorKindSet, ackDeadline : Nat, maxLease : Nat .
  *** Environment: remaining number of faults and the weight of each kind of
  *** fault (used by umaudemc --assign metadata; ignored by model checking),
  *** network latencies, time spent by Relé on messages that do not reach
@@ -284,7 +290,7 @@ omod PUBSUB-SEMANTICS is
  var  HQ : HeldQueue .
  var  DR : DropSet .
  vars IF MM TR : Nat .
- var  NK : ErrorKindSet .
+ var  RK : ErrorKindSet .
  vars U NT : Bool .
  var  H : HandlerId .
  var  PL : PubList .
@@ -541,15 +547,15 @@ omod PUBSUB-SEMANTICS is
   if T1 <= T /\ callsHandler(J, C, G) /\ not holds(J, I) .
 
  *** UnrecoverableException: acked if UnrecoverableMiddleWare is installed,
- *** assuming it runs before any custom middleware, whose NACK then has
- *** no effect; otherwise it is an ordinary exception: NACKed if a custom
- *** middleware NACKs unrecoverable errors, else neither acked nor nacked,
- *** so the message is held until the client drops it
+ *** as in older applications, assuming it runs before any custom middleware;
+ *** otherwise, as in newer applications, it is like any other exception: NACKed
+ *** if the application retries it, else neither acked nor nacked, so the
+ *** message is held until the client drops it
  crl [handler-unrecoverable] :
      < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
      < CL : Client | subscription : SN, inFlight : s IF, drops : DR >
      < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
-     < rele : Rele | filterSubsBy : G, unrecoverableMiddleware : M, nackOn : NK,
+     < rele : Rele | filterSubsBy : G, unrecoverableMiddleware : M, retryOn : RK,
                      maxLease : ML >
      < env : Env | ackLatency : DI, seed : S >
      < clock : Clock | now : T >
@@ -562,21 +568,21 @@ omod PUBSUB-SEMANTICS is
      < clock : Clock | >
      (if M then sendAck(SN, J, N, T, DI, S)
       else if U then sendNack(SN, J, N, T, DI, S) else none fi fi)
-  if T1 <= T /\ callsHandler(J, C, G) /\ holds(J, I) /\ U := unrecoverable in NK .
+  if T1 <= T /\ callsHandler(J, C, G) /\ holds(J, I) /\ U := unrecoverable in RK .
 
  **************
  *** Faults ***
  **************
 
- *** Transient exception in the handler: NACKed if a custom middleware
- *** NACKs transient errors (the client releases it at once); otherwise
- *** no ack, no nack, and the message is held until the client drops it
+ *** Transient exception in the handler: NACKed if the application retries
+ *** transient errors (the client releases it at once); otherwise no ack,
+ *** no nack, and the message is held until the client drops it
  crl [handler-error] :
      < env : Env | faults : s K, errorWeight : R, ackLatency : DI, seed : S >
      < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
      < CL : Client | subscription : SN, inFlight : IF, drops : DR >
      < H : Handler | subscription : SN, filter : C, incompatible : I, log : L >
-     < rele : Rele | filterSubsBy : G, nackOn : NK, maxLease : ML >
+     < rele : Rele | filterSubsBy : G, retryOn : RK, maxLease : ML >
      < clock : Clock | now : T >
   => < env : Env | faults : K, seed : next(S) >
      < W : Worker | status : idle >
@@ -586,7 +592,7 @@ omod PUBSUB-SEMANTICS is
      < rele : Rele | >
      < clock : Clock | >
      (if NT then sendNack(SN, J, N, T, DI, S) else none fi)
-  if T1 <= T /\ callsHandler(J, C, G) /\ not holds(J, I) /\ NT := transient in NK
+  if T1 <= T /\ callsHandler(J, C, G) /\ not holds(J, I) /\ NT := transient in RK
   [metadata "R"] .
 
  *** The ack does not reach Pub/Sub (acks are best effort without exactly
