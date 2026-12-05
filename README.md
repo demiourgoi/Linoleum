@@ -6,6 +6,26 @@
 
 See the [Developer Guide](./linoleum/DEVELOPER_GUIDE.md)
 
+## Repository structure
+
+- [`linoleum`](./linoleum): the Linoleum checker, an Apache Flink application that evaluates Maude monitors over OpenTelemetry spans.
+- [`linoleum-ltlss-examples`](./linoleum-ltlss-examples): example Linoleum properties for lotrbot (image-generation safety and Bombadil bounded response).
+- [`lotrbot`](./lotrbot): the chatbot about The Lord of the Rings used as running example.
+- [`maude`](./maude): Maude specifications, including the Linoleum modules and other models.
+- [`synthesis`](./synthesis): prototype that synthesizes Linoleum monitors from LTL formulas, with a correctness proof and equivalence checks against the hand-written Bombadil monitor (see below).
+- [`gatling-load-gen`](./gatling-load-gen): load generator used for the load tests.
+- [`sim_file_replayer`](./sim_file_replayer): simulation file replayer.
+
+## Monitor synthesis from LTL
+
+Besides writing monitors by hand, Linoleum monitors can be generated from LTL formulas: given a formula, written with the syntax of Maude's `LTL` module, and a Maude predicate for each atomic proposition, [`synthesis/synth.py`](./synthesis/synth.py) produces the monitor class, the initial object, the rules, the `Prop` and the equations for `_|=_`. For instance, the Bombadil property is
+
+```
+[] (mention -> Fb(rage, turnEnd, 5))
+```
+
+and the generated monitor has the same seven states and verdicts as the hand-written one. The construction is proved correct in [`synthesis/doc/synth_correctness.pdf`](./synthesis/doc/synth_correctness.pdf), and is summarized in Section 3.6 of the STARS 2026 paper *Scalable runtime verification of OpenTelemetry traces with Maude monitors and stream processing*. See the [synthesis README](./synthesis/README.md) for usage, checks and limitations.
+
 ## References
 
 - Tracing
