@@ -1,0 +1,56 @@
+--- Tests of parse (JSON-OPS): every reduction must give true.
+--- Run with: maude -no-banner json_parse_test.maude
+--- (inputs are Maude strings, so \" is a quote and \\ a backslash in the
+--- JSON text)
+
+load json.maude
+
+--- Scalars and whitespace
+red parse("true") == v(true) .
+red parse(" false ") == v(false) .
+red parse("null") == null .
+red parse("0") == v(0) .
+red parse("-12") == v(-12) .
+red parse("1.5") == v(1.5) .
+red parse("-2.5e3") == v(-2.5e+3) .
+red parse("1E-3") == v(1.0e-3) .
+red parse("\n\t 7 \r\n") == v(7) .
+
+--- Strings: escapes are decoded, \uXXXX into UTF-8
+red parse("\"hola\"") == v("hola") .
+red parse("\"\"") == v("") .
+red parse("\"He said \\\"hi\\\"\"") == v("He said \"hi\"") .
+red parse("\"a\\\\b\"") == v("a\\b") .
+red parse("\"l1\\nl2\\tt\\/\"") == v("l1\nl2\tt/") .
+red parse("\"a\\u00f1o\"") == v("año") .
+red parse("\"\\u20AC\"") == v("€") .
+red parse("\"\\ud83d\\ude00\"") == v("😀") .
+red parse("\"año, {braces} [and] : commas\"") == v("año, {braces} [and] : commas") .
+
+--- Arrays and objects
+red parse("[]") == v(nil) .
+red parse("[1, 2, 3]") == v(v(1) v(2) v(3)) .
+red parse("[[1], [2]]") == v(v(v(1)) v(v(2))) .
+red parse("{}") == v((empty).Map{String, Value}) .
+red parse("{\"a\": 12, \"b\": \"y\"}") == v(("a" |-> v(12), "b" |-> v("y"))) .
+red parse("{\"a\": {\"b\": [true, null]}}") == v("a" |-> v("b" |-> v(v(true) null))) .
+red parse("{\"a\": 1, \"a\": 2}") == v("a" |-> v(2)) .
+
+--- The message format read by the lotrbot monitors
+red parse("[{\"text\": \"Tom said \\\"hey\\\" :-{\"}]") == v(v("text" |-> v("Tom said \"hey\" :-{"))) .
+
+--- Round trip with print
+red parse(print(parse("{\"k\\\"\": [1, -2.5, \"x\\ny\", false, null, {}]}")))
+    == parse("{\"k\\\"\": [1, -2.5, \"x\\ny\", false, null, {}]}") .
+
+--- Invalid JSON does not reduce to a value
+red parse("") :: Value == false .
+red parse("[1,]") :: Value == false .
+red parse("[1 2]") :: Value == false .
+red parse("{\"a\":1,}") :: Value == false .
+red parse("{a: 1}") :: Value == false .
+red parse("\"abc") :: Value == false .
+red parse("\"\\x\"") :: Value == false .
+red parse("tru") :: Value == false .
+red parse("1 2") :: Value == false .
+red parse("[1]]") :: Value == false .

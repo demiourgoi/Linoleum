@@ -84,142 +84,146 @@ fmod JSON-OPS is
  eq evalAttributes(J, noFilter) = true .
  eq evalAttributes(J, A = V) = (J . ("message" . "attributes" . A)) == V .
 
+ --- JSON parser: recursive descent over positions of the input string,
+ --- following RFC 8259. Sequences (characters of a string, members of an
+ --- object, elements of an array, whitespace, digits) are consumed with
+ --- tail recursion, so only the nesting depth uses the stack. Strings are
+ --- copied in chunks between quotes and backslashes, and escapes are
+ --- decoded (\uXXXX, surrogate pairs included, becomes UTF-8). Numbers
+ --- with a fraction or an exponent become floats, the rest integers.
+ --- parse is partial: invalid JSON does not reduce to a Value.
+
+ sorts ParseResult EscapeResult .
+ op parsed : Value Nat -> ParseResult [ctor] .      --- value, next position
+ op escaped : String Nat -> EscapeResult [ctor] .   --- decoded text, next position
+
+ vars P P' P'' P0 CP CP' : Nat .
+ vars QR BR : FindResult .
+ var  C : String .
+ var  LV' : List{Value} .
+
  op parse : String ~> Value .
- eq parse("true") = v(true) .
- eq parse("false") = v(false) .
- ceq parse(S) = v(LV)
-  if substr(S, 0, 1) == "[" /\
-     S' := substr(S, 1, sd(length(S), 2)) /\
-     LV := parse*(S') .
- ceq parse(S) = v(S1)
-  if substr(S, 0, 1) == "\"" /\
-     S1 := getFirstString(S) .
- ceq parse(S) = parseDict(S1)
-  if substr(S, 0, 1) == "{" /\
-     < S1, S2 > := getDictOrList(S, "{", "}", 1, 1) .
- ceq parse(S) = v(N)
-  if N := rat(S, 10) .
- eq parse(S) = v(S) [owise] .
+ ceq parse(S) = V
+  if parsed(V, P) := $value(S, $ws(S, 0)) /\ $ws(S, P) == length(S) .
 
- sort ElementRestPair .
- op <_,_> : String String -> ElementRestPair [ctor] .
- op <_,_> : Value String -> ElementRestPair [ctor] .
+ --- Skips whitespace
+ op $ws : String Nat -> Nat .
+ eq $ws(S, P) = if $isWs(substr(S, P, 1)) then $ws(S, s P) else P fi .
 
- op parseDict : String -> Value .
- ceq parseDict(S) = v(MSV)
-  if MSV := $parseDict(S) .
+ op $isWs : String -> Bool .
+ eq $isWs(C) = C == " " or C == "\n" or C == "\t" or C == "\r" .
 
- op $parseDict : String -> Map{String, Value} .
- eq $parseDict("") = empty .
- ceq $parseDict(S) = $parseDict(S')
-  if (substr(S, 0, 1) == ",") or (substr(S, 0, 1) == " ") /\
-     S' := substr(S, 1, length(S)) .
- ceq $parseDict(S) = S1 |-> V, MSV
-  if substr(S, 0, 1) == "\"" /\
-     S1 := getFirstString(S) /\
-     S2 := afterFirstString(S) /\
-     < V, S3 > := valueAndRest(S2) /\
-     MSV := $parseDict(S3) .
+ --- A value starting at position P
+ op $value : String Nat ~> ParseResult .
+ ceq $value(S, P) = $object(S, $ws(S, s P), empty, true) if substr(S, P, 1) == "{" .
+ ceq $value(S, P) = $array(S, $ws(S, s P), nil, true) if substr(S, P, 1) == "[" .
+ ceq $value(S, P) = $string(S, s P) if substr(S, P, 1) == "\"" .
+ ceq $value(S, P) = parsed(v(true), P + 4) if substr(S, P, 4) == "true" .
+ ceq $value(S, P) = parsed(v(false), P + 5) if substr(S, P, 5) == "false" .
+ ceq $value(S, P) = parsed(null, P + 4) if substr(S, P, 4) == "null" .
+ ceq $value(S, P) = $number(S, P, P) if $isNumChar(substr(S, P, 1)) .
 
- op valueAndRest : String -> ElementRestPair .  *** TODO
- ceq valueAndRest(S) = valueAndRest(S')
-  if (substr(S, 0, 1) == ":") or (substr(S, 0, 1) == " ") /\
-     S' := substr(S, 1, length(S)) .
- ceq valueAndRest(S) = < v(true), S' >
-  if substr(S, 0, 4) == "true" /\
-     S' := substr(S, 4, length(S)) .
- ceq valueAndRest(S) = < v(false), S' >
-  if substr(S, 0, 5) == "false" /\
-     S' := substr(S, 5, length(S)) .
- ceq valueAndRest(S) = < v(S1), S2 >
-  if substr(S, 0, 1) == "\"" /\
-     S1 := getFirstString(S) /\
-     S2 := afterFirstString(S) .
- ceq valueAndRest(S) = < V, S2 >
-  if substr(S, 0, 1) == "{" /\
-     < S1, S2 > := getDictOrList(S, "{", "}", 1, 1) /\
-     V := parseDict(S1) .
- ceq valueAndRest(S) = < v(LV), S2 >
-  if substr(S, 0, 1) == "[" /\
-     < S1, S2 > := getDictOrList(S, "[", "]", 1, 1) /\
-     LV := parse*(S1) .
- ceq valueAndRest(S) = < V, S2 >
-  if S1 := substr(S, 0, 1) /\
-     N := rat(S, 10) /\
-     < V, S2 > := natAndRest(S) .
+ --- Objects: the Bool is true before the first member (an empty object is
+ --- allowed, a trailing comma is not); a repeated key keeps the last value
+ op $object : String Nat Map{String, Value} Bool ~> ParseResult .
+ ceq $object(S, P, MSV, true) = parsed(v(MSV), s P) if substr(S, P, 1) == "}" .
+ ceq $object(S, P, MSV, B) = $afterMember(S, $ws(S, P''), insert(S1, V, MSV))
+  if substr(S, P, 1) == "\"" /\
+     parsed(v(S1), P') := $string(S, s P) /\
+     substr(S, $ws(S, P'), 1) == ":" /\
+     parsed(V, P'') := $value(S, $ws(S, s $ws(S, P'))) .
 
- --- Parses JSON scaped strings like "[{\"text\" : \"Hello from chat id lotrbot/69ff8d10-fc30-424d-8271-504acdc782c2/1771929767!\"}\n]"
- op parse* : String -> List{Value} .
- eq parse*("") = nil .
- ceq parse*(S) = v(true) parse*(S')
-  if substr(S, 0, 4) == "true" /\
-     S' := substr(S, 4, length(S)) .
- ceq parse*(S) = v(false) parse*(S')
-  if substr(S, 0, 5) == "false" /\
-     S' := substr(S, 5, length(S)) .
- ceq parse*(S) = parse*(S')
-  if (substr(S, 0, 1) == ",") or (substr(S, 0, 1) == " ") /\
-     *** Until the end - more characters than available, Maude takes them all.
-     S' := substr(S, 1, length(S)) .
- ceq parse*(S) = v(S1) parse*(S2)
-  if substr(S, 0, 1) == "\"" /\
-     S1 := getFirstString(S) /\
-     S2 := afterFirstString(S) .
- ceq parse*(S) = parseDict(S1) parse*(S2)
-  if substr(S, 0, 1) == "{" /\
-     < S1, S2 > := getDictOrList(S, "{", "}", 1, 1) .
- ceq parse*(S) = parseDict(S1) parse*(S2)
-  if substr(S, 0, 1) == "[" /\
-     < S1, S2 > := getDictOrList(S, "[", "]", 1, 1) .
- ceq parse*(S) = V parse*(S2)
-  if S1 := substr(S, 0, 1) /\
-     N := rat(S, 10) /\
-     < V, S2 > := natAndRest(S) .
+ op $afterMember : String Nat Map{String, Value} ~> ParseResult .
+ ceq $afterMember(S, P, MSV) = $object(S, $ws(S, s P), MSV, false) if substr(S, P, 1) == "," .
+ ceq $afterMember(S, P, MSV) = parsed(v(MSV), s P) if substr(S, P, 1) == "}" .
 
- op _smaller_ : FindResult FindResult -> Bool .
- eq notFound smaller notFound = false .
- eq N smaller notFound = true .
- eq N smaller N' = N < N' .
+ --- Arrays, with the same conventions as objects
+ op $array : String Nat List{Value} Bool ~> ParseResult .
+ ceq $array(S, P, LV, true) = parsed(v(LV), s P) if substr(S, P, 1) == "]" .
+ ceq $array(S, P, LV, B) = $afterElement(S, $ws(S, P'), LV V)
+  if substr(S, P, 1) =/= "]" /\ parsed(V, P') := $value(S, P) .
 
- op natAndRest : String ~> ElementRestPair .
- eq natAndRest(S) = $natAndRest(S, "", 0) .
+ op $afterElement : String Nat List{Value} ~> ParseResult .
+ ceq $afterElement(S, P, LV) = $array(S, $ws(S, s P), LV, false) if substr(S, P, 1) == "," .
+ ceq $afterElement(S, P, LV) = parsed(v(LV), s P) if substr(S, P, 1) == "]" .
 
- op $natAndRest : String String Nat ~> ElementRestPair .
- ceq $natAndRest(S1, S2, INDEX) = $natAndRest(S1, S2 + S, INDEX + 1)
-  if S := substr(S1, INDEX, 1) /\
-     N := rat(S, 10) .
- ceq $natAndRest(S1, S2, INDEX) = < v(N), S' >
-  if S := substr(S1, 0, INDEX) /\
-     N := rat(S, 10) /\
-     S' := substr(S1, INDEX, length(S1)) .
+ --- Strings, from the position after the opening quote. $str carries the
+ --- positions of the next quote and of the next backslash, so that each
+ --- character is searched only once
+ op $string : String Nat ~> ParseResult .
+ eq $string(S, P) = $str(S, P, "", find(S, "\"", P), find(S, "\\", P)) .
 
- op getDictOrList : String String String Nat Nat ~> ElementRestPair .
- ceq getDictOrList(S, OPEN, CLOSE, INDEX, 0) = < S1, S2 >
-     *** Skip { or [ and } or ] symbols
-  if S1 := substr(S, 1, sd(INDEX, 2)) /\
-     *** Skip } or ] symbol
-     S2 := substr(S, INDEX, length(S)) .
- ceq getDictOrList(S, OPEN, CLOSE, INDEX, s(COUNT)) = getDictOrList(S, OPEN, CLOSE, FR' + 1, COUNT)
-  if FR := find(S, OPEN, INDEX) /\
-     FR' := find(S, CLOSE, INDEX) /\
-     FR' smaller FR .
- ceq getDictOrList(S, OPEN, CLOSE, INDEX, s(COUNT)) = getDictOrList(S, OPEN, CLOSE, FR + 1, s(s(COUNT)))
-  if FR := find(S, OPEN, INDEX) /\
-     FR' := find(S, CLOSE, INDEX) /\
-     FR smaller FR' .
+ op $str : String Nat String FindResult FindResult ~> ParseResult .
+ --- the next special character is the closing quote
+ ceq $str(S, P, ACC, P', BR) = parsed(v(ACC + substr(S, P, sd(P', P))), s P')
+  if $before(P', BR) .
+ --- the next special character is a backslash at P'
+ ceq $str(S, P, ACC, QR, P') = $str(S, P'', ACC + substr(S, P, sd(P', P)) + S1,
+                                    $nextQuote(S, QR, P''), find(S, "\\", P''))
+  if $before(P', QR) /\
+     escaped(S1, P'') := $escape(S, s P') .
 
- op getFirstString : String -> String .
- ceq getFirstString(S) = S'
-  if N := find(S, "\"", 1) /\
-     S' := substr(S, 1, sd(N, 1)) .
- eq getFirstString(S) = S [owise] .
+ --- Does position P come before the search result (notFound: never found)?
+ op $before : Nat FindResult -> Bool .
+ eq $before(P, notFound) = true .
+ eq $before(P, P') = P < P' .
 
- op afterFirstString : String -> String .
- ceq afterFirstString(S) = S'
-  if N := find(S, "\"", 1) /\
-     *** Until the end - more characters than available, Maude takes them all.
-     S' := substr(S, N + 1, length(S)) .
- eq afterFirstString(S) = S [owise] .
+ op $nextQuote : String FindResult Nat -> FindResult .
+ eq $nextQuote(S, notFound, P) = notFound .
+ eq $nextQuote(S, P', P) = if P' >= P then P' else find(S, "\"", P) fi .
+
+ --- Escape sequence whose letter is at position P
+ op $escape : String Nat ~> EscapeResult .
+ ceq $escape(S, P) = escaped($unescape(C), s P)
+  if C := substr(S, P, 1) /\ $unescape(C) :: String .
+ ceq $escape(S, P) = escaped($utf8(65536 + (sd(CP, 55296) * 1024) + sd(CP', 56320)), P + 11)
+  if substr(S, P, 1) == "u" /\ CP := $hex(substr(S, s P, 4)) /\
+     55296 <= CP /\ CP <= 56319 /\
+     substr(S, P + 5, 2) == "\\u" /\ CP' := $hex(substr(S, P + 7, 4)) /\
+     56320 <= CP' /\ CP' <= 57343 .
+ ceq $escape(S, P) = escaped($utf8(CP), P + 5)
+  if substr(S, P, 1) == "u" /\ CP := $hex(substr(S, s P, 4)) [owise] .
+
+ op $unescape : String ~> String .
+ eq $unescape("\"") = "\"" .
+ eq $unescape("\\") = "\\" .
+ eq $unescape("/") = "/" .
+ eq $unescape("b") = char(8) .
+ eq $unescape("f") = char(12) .
+ eq $unescape("n") = "\n" .
+ eq $unescape("r") = char(13) .
+ eq $unescape("t") = "\t" .
+
+ --- Four hexadecimal digits
+ op $hex : String ~> Nat .
+ ceq $hex(S) = N if length(S) == 4 /\ find(S, "-", 0) == notFound /\ N := rat(S, 16) .
+
+ --- UTF-8 encoding of a code point
+ op $utf8 : Nat -> String .
+ eq $utf8(CP)
+  = if CP < 128 then char(CP)
+    else if CP < 2048 then char(192 + CP quo 64) + char(128 + CP rem 64)
+    else if CP < 65536 then char(224 + CP quo 4096) + char(128 + (CP quo 64) rem 64)
+                            + char(128 + CP rem 64)
+    else char(240 + CP quo 262144) + char(128 + (CP quo 4096) rem 64)
+         + char(128 + (CP quo 64) rem 64) + char(128 + CP rem 64) fi fi fi .
+
+ --- Numbers: the longest run of number characters from P0
+ op $number : String Nat Nat ~> ParseResult .
+ eq $number(S, P0, P)
+  = if $isNumChar(substr(S, P, 1)) then $number(S, P0, s P)
+    else $numberValue(substr(S, P0, sd(P, P0)), P) fi .
+
+ op $isNumChar : String -> Bool .
+ eq $isNumChar(C) = C =/= "" and find("0123456789-+.eE", C, 0) =/= notFound .
+
+ op $numberValue : String Nat ~> ParseResult .
+ ceq $numberValue(S, P) = parsed(v(I), P)
+  if find(S, ".", 0) == notFound /\ find(lowerCase(S), "e", 0) == notFound /\
+     find(S, "+", 0) == notFound /\ I := rat(S, 10) .
+ ceq $numberValue(S, P) = parsed(v(F), P)
+  if find(S, ".", 0) =/= notFound or find(lowerCase(S), "e", 0) =/= notFound /\
+     F := float(S) .
 
  --- Printing is tail recursive (with an accumulator): Maude rewrites at the
  --- top of the term without growing the stack, so long strings, lists
@@ -314,5 +318,6 @@ eof
 load json.maude 
 --- Expected: result Value: v(v("text" |-> v("Hello from chat id lotrbot/69ff8d10-fc30-424d-8271-504acdc782c2/1771929767!")))
 red parse("[{\"text\": \"Hello from chat id lotrbot/69ff8d10-fc30-424d-8271-504acdc782c2/1771929767!\"}]") .
---- Expected: result String: "[{\"text\" : \"Hello from chat id lotrbot/69ff8d10-fc30-424d-8271-504acdc782c2/1771929767!\"}\n]"
+--- Expected: result String: "{\"text\" : \"Hello from chat id lotrbot/69ff8d10-fc30-424d-8271-504acdc782c2/1771929767!\"}"
+--- (a one-element array and its element are the same term)
 red print(parse("[{\"text\": \"Hello from chat id lotrbot/69ff8d10-fc30-424d-8271-504acdc782c2/1771929767!\"}]")) .
