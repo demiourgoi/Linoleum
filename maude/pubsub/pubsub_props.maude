@@ -31,6 +31,8 @@ omod PUBSUB-PROPS is
  eq attrsOf(unrecoverable(MID, A, N, T0, T1)) = A .
  eq attrsOf(filtered(MID, A, N, T0, T1)) = A .
  eq attrsOf(undecodable(MID, A, N, T0, T1)) = A .
+ eq attrsOf(escaped(MID, A, N, T0, T1)) = A .
+ eq attrsOf(interrupted(MID, A, N, T0, T1)) = A .
 
  op endOf : Event -> Nat .
  eq endOf(processed(MID, A, N, T0, T1)) = T1 .
@@ -38,6 +40,8 @@ omod PUBSUB-PROPS is
  eq endOf(unrecoverable(MID, A, N, T0, T1)) = T1 .
  eq endOf(filtered(MID, A, N, T0, T1)) = T1 .
  eq endOf(undecodable(MID, A, N, T0, T1)) = T1 .
+ eq endOf(escaped(MID, A, N, T0, T1)) = T1 .
+ eq endOf(interrupted(MID, A, N, T0, T1)) = T1 .
 
  *** Events of handler H for the message with the given key
  ops processed unrecoverable filtered undecodable failed seen duplicated
@@ -70,6 +74,17 @@ omod PUBSUB-PROPS is
  *** Nothing pending in the subscription
  op drained : SubscriptionName -> Prop [ctor] .
  eq { < SN : Subscription | backlog : noEntries > C } |= drained(SN) = true .
+
+ *** The worker process has ended because of an exception at least N times;
+ *** it has ended, for any reason, and is not running now
+ op crashed : Nat -> Prop [ctor] .
+ op processDown : -> Prop [ctor] .
+ ceq { < P:ProcessId : Process | crashes : N' > C } |= crashed(N) = true if N <= N' .
+ eq { < P:ProcessId : Process | status : down(T:MaybeTime) > C } |= processDown = true .
+ *** A handler was interrupted while handling the message with the key
+ op interrupted : HandlerId String -> Prop [ctor] .
+ ceq { < H : Handler | log : L | interrupted(MID, A, N, T0, T1) > C } |= interrupted(H, K) = true
+  if key(A) == v(K) .
 
  *** Timed propositions: the current time is before T, and handler H
  *** handled the message with the given key (whatever the outcome)
@@ -144,6 +159,17 @@ mod PUBSUB-ANALYSIS is
  *** If handler(0) fails on message "a", it processes it within T ms
  op aRetriedWithin : Nat -> Formula .
  eq aRetriedWithin(T:Nat) = [] (failed(handler(0), "a") -> <> processedBefore(handler(0), "a", T:Nat)) .
+
+ *** Message "a" is processed and Pub/Sub knows it
+ op aDone : -> Formula .
+ eq aDone = processed(handler(0), "a") /\ drained(subscription(0)) .
+
+ *** Whenever handler(0) processes "a", Pub/Sub ends up knowing it
+ op aAckedIfProcessed : -> Formula .
+ eq aAckedIfProcessed = [] (processed(handler(0), "a") -> <> aDone) .
+ *** Handler(0) is never interrupted while handling "a"
+ op aNotInterrupted : -> Formula .
+ eq aNotInterrupted = [] ~ interrupted(handler(0), "a") .
 
  *** Message "c" is handled by both handlers within T ms
  op cHandledWithin : Nat -> Formula .
