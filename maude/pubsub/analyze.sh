@@ -32,6 +32,24 @@ echo "== An older application (Relé alone) does not process a failed message ag
 umaudemc check $M 'small(1)' 'aRetriedWithin(60000)' 2>/dev/null | head -1
 echo "== A newer application, which NACKs the errors that retrying can fix, does (true)"
 umaudemc check $M 'smallNewApp(1)' 'aRetriedWithin(60000)' 2>/dev/null | head -1
+echo "== A stop loses no message if the process starts again (true)"
+umaudemc check $M 'stopped(1)' '<> [] smallHandled'
+echo "== ...but a message may be processed twice, without any other fault (false)"
+umaudemc check $M 'stopped(1)' '[] ~ someDuplicate' 2>/dev/null | head -1
+echo "== ...because Pub/Sub does not get the acks of the handlers that were running (false)"
+umaudemc check $M 'stoppedForGood' 'aAckedIfProcessed' 2>/dev/null | head -1
+echo "== A handler slower than the grace period is interrupted by a stop (false)"
+umaudemc check $M 'slowStopped' 'aNotInterrupted' 2>/dev/null | head -1
+echo "== A kill loses no message if the process starts again (true)"
+umaudemc check $M 'killed(1)' '<> [] smallHandled'
+echo "== A message that is not UTF-8 ends the process (true)"
+umaudemc check $M 'poison(never)' '<> [] processDown'
+echo "== ...again and again if it is started again (false)"
+umaudemc check $M 'poisonOther(atMost(2, starting))' '[] ~ crashed(3)' 2>/dev/null | head -1
+echo "== ...the running handlers of the same subscription lose their acks (false)"
+umaudemc check $M 'poison(never)' '<> [] aDone' 2>/dev/null | head -1
+echo "== ...but not those of other subscriptions (true)"
+umaudemc check $M 'poisonOther(never)' '<> [] aDone'
 echo "== Probability of a duplicate with the weights in the scenario"
 $PYTHON smc.py scheck $M 'smallSim(100, 0)' pubsub_dups.quatex --assign metadata -a 0.05 -d 0.02 -s 1
 echo "== Expected time to drain and probability of finishing within 2 s (no faults)"
