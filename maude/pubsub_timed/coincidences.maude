@@ -1,0 +1,96 @@
+load pubsub_timed_reduced.maude
+
+*** Scenarios with events in the same instant, to test the coherence of the
+*** reduction. In co1 to co4, an equation that is not coherent would take away some
+*** behaviour; the others test the rest of the model.
+omod COINCIDENCES is
+ inc TIMED-TEST .
+ vars OB : Outbox .
+ vars CF : Configuration .
+ vars N K E J : Nat .
+ var  RS : TimeInf .
+ var  LK : LossKinds .
+ var  CH : Chain .
+ var  DL : DeadLetter .
+ vars RP RP' : RetryPolicy .
+ vars T T' : Nat .
+ *** One subscription and one client: publications, from the ms J; credits,
+ *** client, exceptions, losses, middlewares, dead letter topic, restarts
+ op one : Outbox Nat Nat Nat Nat Nat LossKinds Chain DeadLetter TimeInf Configuration -> System .
+ eq one(OB, J, N, K, E, L:Nat, LK, CH, DL, RS, CF)
+  = { publFrom(J, 0, OB) top(0, subscription(0)) top(3, noOids)
+      sub(0, stream(client(K), N, streamDeadline), noFilter, noRetryPolicy, DL, inf)
+      limit(N, cli(K, 0, 0, config0, E, 2, settings(inherit, noFilter, never, CH)))
+      proc(0, client(K), up, RS) netw(L:Nat, LK)
+      CF } .
+ op at : Nat Content -> Configuration .
+ eq at(T, C:Content) = dly(to process(0) from system : C:Content, T) .
+
+ ops co1 co2 co3 co4 co5 co6 : -> System .
+ eq co1 = one(pub(topic(0), a, 50) ; pub(topic(0), c, 50), 0, 1, 0, 0, 0, nothing,
+              unrecoverableMiddleware, noDeadLetter, 1, at(105, sigterm)) .
+ eq co2 = one(pub(topic(0), a, 50), 6000, 1000, 0, 0, 0, nothing, unrecoverableMiddleware, noDeadLetter, 2,
+              at(10, sigkill) at(5060, sigterm)) .
+ eq co3 = one(pub(topic(0), a, 50), 0, 1000, 2, 0, 1, extensions, unrecoverableMiddleware, noDeadLetter, 1,
+              at(60005, sigkill)) .
+ eq co4 = one(pub(topic(0), a, 101) ; pub(topic(0), c, 50), 0, 1000, 0, 1, 0, nothing, nackOn(transient),
+              noDeadLetter, 1, at(106, sigkill)) .
+ *** The last lease of a message with a dead letter topic expires when the
+ *** process is killed
+ eq co5 = one(pub(topic(0), a, 50), 0, 1000, 2, 0, 1, extensions, unrecoverableMiddleware,
+              deadLetter(topic(3), 1, 2), 1, at(60005, sigkill)) .
+ *** The ack of "a" comes when its retention is over
+ eq co6 = { publ(0, smallPubs) top(0, subscription(0))
+            sub(0, open(0), noFilter, noRetryPolicy, noDeadLetter, 101)
+            cli(0, 0, 0, config0, 1, 1, set0(nackOn(transient)))
+            proc(0, client(0), up, 1) netw(0, nothing)
+            at(106, sigterm) } .
+
+ *** N extensions can be lost, and the process is killed in the ms T
+ op lost : Nat Nat -> System .
+ eq lost(N, T) = one(pub(topic(0), a, 50), 0, 1000, 2, 0, N, extensions, unrecoverableMiddleware,
+                     noDeadLetter, 1, at(T, sigkill)) .
+ *** The lease ends in the same instant in which the ack arrives, or the NACK
+ *** if E = 1. The extension can be lost
+ op sameInstant : Nat RetryPolicy DeadLetter -> System .
+ eq sameInstant(E, RP, DL)
+  = { publ(0, pub(topic(0), a, 50)) top(0, subscription(0)) top(3, noOids)
+      sub(0, stream(client(0), 1000, 101), noFilter, RP, DL, inf)
+      cli(0, 0, 0, config0, E, 2, set0(nackOn(transient)))
+      proc(0, client(0), up, 1) netw(1, extensions) } .
+ *** The lease, of 9000 ms, ends when the client extends it again
+ op extendedAtTheEnd : -> System .
+ eq extendedAtTheEnd
+  = { publ(0, pub(topic(0), a, 50)) top(0, subscription(0))
+      sub(0, stream(client(2), 1000, 9000), noFilter, noRetryPolicy, noDeadLetter, inf)
+      cli(2, 0, 0, config0, 0, 2, set0(unrecoverableMiddleware))
+      proc(0, client(2), up, 0) netw(2, extensions) } .
+
+ *** Two workers create the same subscription, with these retry policies, in
+ *** the ms T and T'. The first one also gets a signal when it comes back
+ op bothCreate : RetryPolicy RetryPolicy Nat Nat -> System .
+ eq bothCreate(RP, RP', T, T')
+  = { publFrom(T, 0, smallPubs)
+      < topic(0) : Topic | exists : false, subscriptions : noOids >
+      < subscription(0) : Subscription | exists : false, streams : noStreams, backendFilter : noFilter,
+          retryPolicy : noRetryPolicy, deadLetter : noDeadLetter, retention : inf,
+          backlog : noEntries, timers : noTimer >
+      notOpen(cli(0, 0, 0, config(topic(0), noFilter, RP), 0, 1, set0(nackOn(transient))))
+      notOpen(cli(3, 0, 1, config(topic(0), "origin" = v("user"), RP'), 0, 1, set0(nackOn(transient))))
+      proc(0, client(0), down, 1) proc(1, client(3), down, 0) netw(0, nothing)
+      dly(to process(0) from process(0) : started, T) dly(to process(1) from process(1) : started, T')
+      at(T + 50, sigterm) } .
+ *** A worker with two subscriptions gets a signal while it checks them
+ op whileStarting : Nat Content -> System .
+ eq whileStarting(T, C:Content)
+  = { publ(0, smallPubs) top(0, subscription(0)) 
+      sub(0, noStreams, noFilter, noRetryPolicy, noDeadLetter, inf)
+      sub(1, noStreams, noFilter, retryPolicy(10000, 600000), noDeadLetter, inf)
+      notOpen(cli(0, 0, 0, config0, 0, 2, set0(noMiddleware)))
+      notOpen(cli(1, 1, 0, config1, 0, 1, set1(noMiddleware)))
+      proc(0, client(0) client(1), down, 1) netw(0, nothing)
+      dly(to process(0) from process(0) : started, 1) at(T, C:Content) } .
+endom
+
+omod COIN-RULES-MIN is inc COINCIDENCES . inc RULES-MIN . endom
+omod COIN-REDUCED-MIN is inc COINCIDENCES . inc REDUCED-MIN . endom

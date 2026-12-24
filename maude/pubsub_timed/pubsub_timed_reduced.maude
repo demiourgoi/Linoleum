@@ -1,0 +1,417 @@
+load pubsub_timed_props.maude
+
+*** Equational reduction of the model in pubsub_timed.maude, for LTL model
+*** checking. The objects and the rules that a property can see are the same,
+*** those of TIMED-PUBSUB. A rule of TIMED-NETWORK or TIMED-INTERNAL becomes
+*** an equation only if it is coherent with all the rules that remain: doing it
+*** at once does not take away any behaviour, whatever else happens in the same
+*** instant.
+***
+***  - Equations: publisher of Relé and of Google; sending, when there is only
+***    one possible delay; the arrival of what cannot be lost; extensions;
+***    NACKs; messages that come late.
+***  - Rules: openStream, closeStream, credit, deliver and nothing-to-deliver,
+***    because their order in the same instant matters; the expiry of a lease,
+***    because an ack or an extension can come before; the creation of
+***    subscriptions, and topics, because a message and a new subscription can
+***    come together.
+***  - Both: extensions, if a lease ends in that instant; and extensions and what
+***    comes late, from the seventh delivery on if there is no dead letter
+***    topic, because the count alternates between 7 and 8 and they could be
+***    confused with a later delivery.
+***
+*** So it only serves for properties that do not use the operator next, and
+*** that do not look at the messages or at the leases.
+
+*** The delay is chosen when the message is sent, as in TIMED-NETWORK
+omod TIMED-NETWORK-EQ is
+ inc TIMED-ACTORS .
+ var  M : Msg .
+ var  ML : MsgList .
+ vars T T' K : Nat .
+ var  VS : TimeSet .
+ var  LK : LossKinds .
+ ceq [M ; ML] = dly(M, T) [ML] if T := values(M) .
+ crl [sendDelayed] : [M ; ML] => dly(M, T) [ML] if T, T', VS := values(M) .
+ eq [nil] = none .
+ ceq dly(M, 0) < net : Network | losses : K, kinds : LK >
+   = M < net : Network | losses : K, kinds : LK >
+  if K == 0 or not canBeLost(M, LK) .
+ crl [msgArrival] :
+     dly(M, 0) < net : Network | losses : s K, kinds : LK >
+  => M < net : Network | >
+  if canBeLost(M, LK) .
+ crl [msgLost] :
+     dly(M, 0) < net : Network | losses : s K, kinds : LK >
+  => < net : Network | losses : K >
+  if canBeLost(M, LK) .
+endom
+
+omod TIMED-INTERNAL-EQ is
+ inc TIMED-SYNTAX .
+ vars S CL PR TN X G : Oid .
+ var  OS : OidList .
+ vars PM PM' : PubMsg .
+ var  OB : Outbox .
+ vars N K : Nat .
+ vars P R AD ED : NzNat .
+ vars B B' : Backlog .
+ var  TI : TimeInf .
+ var  TS : Timers .
+ var  RU : Deliveries .
+ var  D : Delivery .
+ var  DS : Deliveries .
+ var  CA : Calls .
+ var  SS : Streams .
+ var  DL : DeadLetter .
+ vars C C' : Cond .
+ var  RP : RetryPolicy .
+ var  CH : Chain .
+ var  ST : ProcessStatus .
+ var  SC : SubConfig .
+ var  SP : SetupStep .
+ var  W : TimeSet .
+
+ *****************
+ *** Equations ***
+ *****************
+
+ *** Publisher of Relé: only one thing can happen to it at a time, and the
+ *** result of a call that nobody waits for is never waited for again
+ ceq < X : Publisher | outbox : pub(TN, PM, P) ; OB, google : G, blocking : false, middlewares : CH,
+                       timers : [0 ; R ; nextPub] >
+  = < X : Publisher | outbox : OB, timers : [P ; P ; nextPub] > [to G from X : send(TN, PM)]
+  if not raises(prePublish, PM, CH) .
+ ceq < X : Publisher | outbox : pub(TN, PM, P) ; OB, google : G, blocking : true, timeout : R,
+                       middlewares : CH, timers : [0 ; AD ; nextPub] >
+  = < X : Publisher | outbox : OB, timers : [R ; R ; waitingFor(PM, P)] > [to G from X : send(TN, PM)]
+  if not raises(prePublish, PM, CH) .
+ eq < X : Publisher | outbox : noPubs, timers : [0 ; R ; nextPub] >
+  = < X : Publisher | timers : [inf ; R ; nextPub] > .
+ ceq (to X from G : succeeded(PM)) < X : Publisher | timers : TS >
+  = < X : Publisher | >
+  if not waits(PM, TS) .
+ ceq (to X from G : gaveUp(PM)) < X : Publisher | timers : TS >
+  = < X : Publisher | >
+  if not waits(PM, TS) .
+ *** Publisher of Google. The answers to a call come before its timeout, so
+ *** these steps never compete for the same message. The total time is over with
+ *** 0 and with inf
+ eq (to G from X : send(TN, PM)) < G : PublisherClient | calls : CA, timers : TS >
+  = < G : PublisherClient | calls : CA call(TN, PM, 0),
+                            timers : TS [totalTimeout ; totalTimeout ; allCalls(PM)] >
+    [to G from G : nextCall(PM, 0, 0)] .
+ eq (to G from G : nextCall(PM, N, W)) < G : PublisherClient | calls : CA call(TN, PM, N), timers : TS >
+  = < G : PublisherClient | calls : CA call(TN, PM, s N),
+                            timers : TS [callTimeout ; callTimeout ; oneCall(PM)] >
+     [to TN from G : publish(nth(PM, N))] .
+ *** Only if it cannot give up instead: all the waits end in time
+ ceq < G : PublisherClient | calls : CA call(TN, PM, s N),
+                             timers : TS [TI ; P ; allCalls(PM)] [0 ; R ; oneCall(PM)] >
+  = < G : PublisherClient | timers : TS [TI ; P ; allCalls(PM)] >
+     [to G from G : nextCall(PM, s N, retryDelay(s N))]
+  if before(TI, retryDelay(s N)) == retryDelay(s N) .
+ eq < G : PublisherClient | timers : TS [0 ; P ; allCalls(PM)] >
+  = < G : PublisherClient | timers : TS [inf ; P ; allCalls(PM)] > .
+ ceq (to G from TN : accepted(PM')) < G : PublisherClient | publisher : X, calls : CA, timers : TS >
+  = < G : PublisherClient | calls : withoutCall(PM', CA), timers : withoutCall(PM', TS) >
+     [to X from G : succeeded(original(PM'))]
+  if withoutCall(PM', CA) =/= CA .
+ ceq (to G from TN : accepted(PM')) < G : PublisherClient | calls : CA >
+  = < G : PublisherClient | >
+  if withoutCall(PM', CA) == CA .
+ ceq (to G from TN : refused(PM')) < G : PublisherClient | calls : CA >
+  = < G : PublisherClient | >
+  if withoutCall(PM', CA) == CA .
+ *** Start of a worker: the client only passes on the messages. A worker
+ *** without retry policy changes nothing in a subscription that exists
+ eq (to CL from PR : setup(SP)) < CL : Client | subscription : S, wanted : SC >
+  = < CL : Client | > [request(SP, S, SC, CL)] .
+ op request : SetupStep Oid SubConfig Oid -> Msg .
+ eq request(newTopic, S, config(TN, C, RP), CL) = to TN from CL : createTopic .
+ eq request(SP, S, config(TN, C, RP), CL)
+  = to TN from CL : createSubscription(S, config(TN, C, RP), SP) [owise] .
+ eq (to CL from S : ready) < CL : Client | process : PR >
+  = < CL : Client | > [to PR from CL : ready] .
+ eq (to CL from TN : noTopic) < CL : Client | process : PR >
+  = < CL : Client | > [to PR from CL : next(newTopic)] .
+ eq (to CL from TN : topicCreated) < CL : Client | process : PR >
+  = < CL : Client | > [to PR from CL : next(secondTry)] .
+ eq (to CL from X : alreadyExists) < CL : Client | process : PR >
+  = < CL : Client | > [to PR from CL : setupFailed] .
+ *** What exists never disappears
+ eq (to TN from CL : createSubscription(S, SC, SP)) < TN : Topic | exists : true >
+  = < TN : Topic | > [to S from CL : updateOrCreate(SC, SP)] .
+ eq (to TN from CL : createTopic) < TN : Topic | exists : true >
+  = < TN : Topic | > [to CL from TN : alreadyExists] .
+ eq (to S from CL : updateOrCreate(SC, secondTry)) < S : Subscription | exists : true >
+  = < S : Subscription | > [to CL from S : alreadyExists] .
+ ceq (to S from CL : updateOrCreate(config(TN, C, RP), firstTry))
+    < S : Subscription | exists : true >
+  = < S : Subscription | >
+    [to CL from S : ready]
+  if RP == noRetryPolicy .
+ *** A credit for a stream that is already closed
+ ceq (to S from CL : credit) < S : Subscription | streams : SS >
+  = < S : Subscription | >
+  if withoutStream(CL, SS) == SS .
+ *** The delivery has a number that has not been used before and never will
+ *** again, or the message is not in the backlog any more
+ op onlyOnce : Delivery Backlog DeadLetter -> Bool .
+ eq onlyOnce(d(PM, N), B, DL) = N < 7 or DL =/= noDeadLetter or not inBacklog(PM, B) .
+ op inBacklog : PubMsg Backlog -> Bool .
+ eq inBacklog(PM, B [PM, PH:Phase, N] B') = true .
+ eq inBacklog(PM, B) = false [owise] .
+ *** The client extends the leases
+ ceq (to S from CL : extend(DS, ED)) < S : Subscription | deadLetter : DL, backlog : B, timers : TS >
+  = < S : Subscription | timers : extendAll(DS, ED, B, TS) >
+  if inAnyOrder(DS, B, DL, TS) .
+ *** None is a delivery that may come back, or a lease that ends right now
+ op inAnyOrder : Deliveries Backlog DeadLetter Timers -> Bool .
+ eq inAnyOrder(nobody, B, DL, TS) = true .
+ eq inAnyOrder(D & DS, B, DL, TS)
+  = onlyOnce(D, B, DL) and not (current(D, B) and endsNow(D, TS)) and inAnyOrder(DS, B, DL, TS) .
+ op endsNow : Delivery Timers -> Bool .
+ eq endsNow(d(PM, N), TS [0 ; P ; delivery(PM)]) = true .
+ eq endsNow(D, TS) = false [owise] .
+ op extendAll : Deliveries NzNat Backlog Timers -> Timers .
+ eq extendAll(d(PM, N) & DS, ED, B [PM, leased, N] B', TS [TI ; P ; delivery(PM)])
+  = extendAll(DS, ED, B [PM, leased, N] B', TS [ED ; ED ; delivery(PM)]) .
+ eq extendAll(nobody, ED, B, TS) = TS .
+ eq extendAll(D & DS, ED, B, TS) = extendAll(DS, ED, B, TS) [owise] .
+ *** A NACK ends the lease: the rules for the end of a lease come later
+ ceq (to S from CL : nack(d(PM, N)))
+    < S : Subscription | deadLetter : DL, backlog : B [PM, leased, N] B', timers : TS [TI ; P ; delivery(PM)] >
+  = < S : Subscription | timers : TS [0 ; P ; delivery(PM)] >
+  if onlyOnce(d(PM, N), B [PM, leased, N] B', DL) .
+ *** What comes late
+ ceq (to S from CL : ack(D)) < S : Subscription | deadLetter : DL, backlog : B >
+  = < S : Subscription | >
+  if not current(D, B) /\ onlyOnce(D, B, DL) .
+ ceq (to S from CL : nack(D)) < S : Subscription | deadLetter : DL, backlog : B >
+  = < S : Subscription | >
+  if not current(D, B) /\ onlyOnce(D, B, DL) .
+ ceq (to CL from CL : done(d(PM, N), U:Bool)) < CL : Client | running : RU >
+  = < CL : Client | >
+  if not d(PM, N) isIn RU /\ N < 7 .
+ ceq (to CL from CL : renew(d(PM, N), ED)) < CL : Client | leaser : DS >
+  = < CL : Client | >
+  if d(PM, N) =/= DS /\ N < 7 .
+
+ *** Auxiliary operations
+ op waits : PubMsg Timers -> Bool .
+ eq waits(PM, [TI ; P ; waitingFor(PM, R)]) = true .
+ eq waits(PM, TS) = false [owise] .
+ op withoutCall : PubMsg Calls -> Calls .
+ op withoutCall : PubMsg Timers -> Timers .
+ ceq withoutCall(PM', CA call(TN, PM, N)) = CA if PM = original(PM') .
+ eq withoutCall(PM', CA) = CA [owise] .
+ ceq withoutCall(PM', TS [TI ; P ; allCalls(PM)]) = withoutCall(PM', TS) if PM = original(PM') .
+ ceq withoutCall(PM', TS [TI ; P ; oneCall(PM)]) = withoutCall(PM', TS) if PM = original(PM') .
+ eq withoutCall(PM', TS) = TS [owise] .
+ op withoutStream : Oid Streams -> Streams .
+ eq withoutStream(CL, SS stream(CL, K, AD)) = SS .
+ eq withoutStream(CL, SS) = SS [owise] .
+
+ *************
+ *** Rules ***
+ *************
+
+ *** Creation of subscriptions: two workers can ask for different things, and
+ *** a signal can come before the next one is checked
+ rl [topic-missing] :
+    (to TN from CL : createSubscription(S, SC, SP)) < TN : Topic | exists : false >
+ => < TN : Topic | > [to CL from TN : noTopic] .
+ rl [create-topic] :
+    (to TN from CL : createTopic) < TN : Topic | exists : false >
+ => < TN : Topic | exists : true > [to CL from TN : topicCreated] .
+ rl [create] :
+    (to S from CL : updateOrCreate(config(TN, C, RP), SP))
+    < S : Subscription | exists : false >
+ => < S : Subscription | exists : true, backendFilter : C, retryPolicy : RP >
+    [(to TN from S : attach) ; (to CL from S : ready)] .
+ crl [next-setup] :
+     (to PR from CL : ready) < PR : Process | status : starting, waitingFor : CL X OS >
+  => < PR : Process | waitingFor : X OS > [to X from PR : setup(firstTry)]
+  if X =/= CL .
+ crl [late-ready] :
+     (to PR from CL : ready) < PR : Process | status : ST > => < PR : Process | >
+  if ST =/= starting .
+ rl [next-step] :
+    (to PR from CL : next(SP)) < PR : Process | status : starting >
+ => < PR : Process | > [to CL from PR : setup(SP)] .
+ crl [late-next-step] :
+     (to PR from CL : next(SP)) < PR : Process | status : ST > => < PR : Process | >
+  if ST =/= starting .
+ *** Another call or giving up, near the end of the total time
+ crl [call-timeout] :
+     < G : PublisherClient | calls : CA call(TN, PM, s N),
+                             timers : TS [TI ; P ; allCalls(PM)] [0 ; R ; oneCall(PM)] >
+  => < G : PublisherClient | timers : TS [TI ; P ; allCalls(PM)] >
+     [to G from G : nextCall(PM, s N, W)]
+  if W := before(TI, retryDelay(s N)) /\ W =/= noTime /\ W =/= retryDelay(s N) .
+ *** The order between these, a new publication and closeStream matters
+ rl [open-stream] :
+    (to S from CL : openStream(K, AD)) < S : Subscription | streams : SS >
+ => < S : Subscription | streams : SS stream(CL, K, AD) > [to S from S : more] .
+ rl [close-stream] :
+    (to S from CL : closeStream) < S : Subscription | streams : SS stream(CL, K, AD) >
+ => < S : Subscription | streams : SS > .
+ rl [credit] :
+    (to S from CL : credit) < S : Subscription | streams : SS stream(CL, K, AD) >
+ => < S : Subscription | streams : SS stream(CL, s K, AD) > [to S from S : more] .
+ crl [nothing-to-deliver] :
+     (to S from S : more) < S : Subscription | backlog : B, streams : SS > => < S : Subscription | >
+  if not anyCredit(SS) or not anyAvailable(B) .
+ *** An ack or an extension of the same instant can come before
+ *** From the seventh delivery on, if the count alternates between 7 and 8
+ crl [extend] :
+     (to S from CL : extend(DS, ED)) < S : Subscription | deadLetter : DL, backlog : B, timers : TS >
+  => < S : Subscription | timers : extendAll(DS, ED, B, TS) >
+  if not inAnyOrder(DS, B, DL, TS) .
+ crl [nack] :
+     (to S from CL : nack(d(PM, N)))
+     < S : Subscription | deadLetter : DL, backlog : B [PM, leased, N] B', timers : TS [TI ; P ; delivery(PM)] >
+  => < S : Subscription | timers : TS [0 ; P ; delivery(PM)] >
+  if not onlyOnce(d(PM, N), B [PM, leased, N] B', DL) .
+ crl [late-ack] :
+     (to S from CL : ack(D)) < S : Subscription | deadLetter : DL, backlog : B > => < S : Subscription | >
+  if not current(D, B) /\ not onlyOnce(D, B, DL) .
+ crl [late-nack] :
+     (to S from CL : nack(D)) < S : Subscription | deadLetter : DL, backlog : B > => < S : Subscription | >
+  if not current(D, B) /\ not onlyOnce(D, B, DL) .
+ crl [done-late] :
+     (to CL from CL : done(d(PM, N), U:Bool)) < CL : Client | running : RU > => < CL : Client | >
+  if not d(PM, N) isIn RU /\ N >= 7 .
+ crl [late-renew] :
+     (to CL from CL : renew(d(PM, N), ED)) < CL : Client | leaser : DS > => < CL : Client | >
+  if d(PM, N) =/= DS /\ N >= 7 .
+endom
+
+omod REDUCED-MIN is
+ inc TIMED-FORMULAS .
+ inc TIMED-MIN .
+ inc FANOUT-AT-ONCE .
+ inc RENEW-LATE .
+ inc TIMED-NETWORK-EQ .
+ inc TIMED-INTERNAL-EQ .
+ inc TIMED-PUBSUB .
+endom
+omod REDUCED-MINMAX is
+ inc TIMED-FORMULAS .
+ inc TIMED-MINMAX .
+ inc FANOUT-AT-ONCE .
+ inc RENEW-LATE .
+ inc TIMED-NETWORK-EQ .
+ inc TIMED-INTERNAL-EQ .
+ inc TIMED-PUBSUB .
+endom
+*** The same, but the copies of a message can come at different times
+omod REDUCED-MIN-SPREAD is
+ inc TIMED-FORMULAS .
+ inc TIMED-MIN .
+ inc FANOUT-SPREAD .
+ inc RENEW-LATE .
+ inc TIMED-NETWORK-EQ .
+ inc TIMED-INTERNAL-EQ .
+ inc TIMED-PUBSUB .
+endom
+omod REDUCED-MINMAX-SPREAD is
+ inc TIMED-FORMULAS .
+ inc TIMED-MINMAX .
+ inc FANOUT-SPREAD .
+ inc RENEW-LATE .
+ inc TIMED-NETWORK-EQ .
+ inc TIMED-INTERNAL-EQ .
+ inc TIMED-PUBSUB .
+endom
+*** The same, but the client can also extend the leases earlier
+omod REDUCED-MIN-RENEW is
+ inc TIMED-FORMULAS .
+ inc TIMED-MIN .
+ inc FANOUT-AT-ONCE .
+ inc RENEW-SPREAD .
+ inc TIMED-NETWORK-EQ .
+ inc TIMED-INTERNAL-EQ .
+ inc TIMED-PUBSUB .
+endom
+omod REDUCED-MINMAX-RENEW is
+ inc TIMED-FORMULAS .
+ inc TIMED-MINMAX .
+ inc FANOUT-AT-ONCE .
+ inc RENEW-SPREAD .
+ inc TIMED-NETWORK-EQ .
+ inc TIMED-INTERNAL-EQ .
+ inc TIMED-PUBSUB .
+endom
+
+****************
+*** Optional ***
+****************
+
+*** REDUCED-LATE-*: the same, but the delay of a message is chosen when it
+*** arrives. The message keeps all its possible times, and each time that one of
+*** them comes, it arrives or it waits for the next one. There are fewer states,
+*** but this is not turning rules into equations: it needs an argument of its
+*** own, and it only serves for LTL, not for CTL.
+omod TIMED-NETWORK-LATE is
+ inc TIMED-ACTORS .
+ var  M : Msg .
+ var  ML : MsgList .
+ vars T K : Nat .
+ var  VS : TimeSet .
+ var  LK : LossKinds .
+ eq [M ; ML] = dly(M, values(M)) [ML] .
+ eq [nil] = none .
+ rl [arrives] : dly(M, (0, T, VS)) => M .
+ rl [later] : dly(M, (0, T, VS)) => dly(M, (T, VS)) .
+ ceq dly(M, 0) < net : Network | losses : K, kinds : LK >
+   = M < net : Network | losses : K, kinds : LK >
+  if K == 0 or not canBeLost(M, LK) .
+ crl [arrives-last] :
+     dly(M, 0) < net : Network | losses : s K, kinds : LK >
+  => M < net : Network | >
+  if canBeLost(M, LK) .
+ crl [lost] :
+     dly(M, (0, VS)) < net : Network | losses : s K, kinds : LK >
+  => < net : Network | losses : K >
+  if canBeLost(M, LK) .
+endom
+
+omod REDUCED-LATE-MIN is
+ inc TIMED-FORMULAS .
+ inc TIMED-MIN .
+ inc FANOUT-AT-ONCE .
+ inc RENEW-LATE .
+ inc TIMED-NETWORK-LATE .
+ inc TIMED-INTERNAL-EQ .
+ inc TIMED-PUBSUB .
+endom
+omod REDUCED-LATE-MINMAX is
+ inc TIMED-FORMULAS .
+ inc TIMED-MINMAX .
+ inc FANOUT-AT-ONCE .
+ inc RENEW-LATE .
+ inc TIMED-NETWORK-LATE .
+ inc TIMED-INTERNAL-EQ .
+ inc TIMED-PUBSUB .
+endom
+*** The same, but the copies of a message can come at different times
+omod REDUCED-LATE-MIN-SPREAD is
+ inc TIMED-FORMULAS .
+ inc TIMED-MIN .
+ inc FANOUT-SPREAD .
+ inc RENEW-LATE .
+ inc TIMED-NETWORK-LATE .
+ inc TIMED-INTERNAL-EQ .
+ inc TIMED-PUBSUB .
+endom
+omod REDUCED-LATE-MINMAX-SPREAD is
+ inc TIMED-FORMULAS .
+ inc TIMED-MINMAX .
+ inc FANOUT-SPREAD .
+ inc RENEW-LATE .
+ inc TIMED-NETWORK-LATE .
+ inc TIMED-INTERNAL-EQ .
+ inc TIMED-PUBSUB .
+endom
