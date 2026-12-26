@@ -1,0 +1,164 @@
+load ../linoleum/trace.maude
+load ../pubsub_timed/pubsub_timed_reduced.maude
+load ../linoleum/ltl_trace_monitor.maude
+
+*** From a run of the timed model to the spans that Linoleum reads.
+***
+*** A span is the processing of one delivery in a worker. A run is a list of
+*** transitions, such as the counterexample of the model checker. Each state is
+*** compared with the next one:
+***  - a delivery that enters `running` starts a span;
+***  - a delivery that leaves it with the rule done, done-next or done-last
+***    ends the span, with its outcome;
+***  - if it leaves in another way, the process has ended first. That span never
+***    ends, so OpenTelemetry would not export it, and here there is none.
+*** The model has no global clock: the spans are in order, with all times at 0.
+
+omod RUN-TO-SPANS is
+ inc REDUCED-MIN .
+ pr LTL-TRACE-MONITOR * (sort MsgList to Trace, op nil : -> EventObjectList to noEvents) .
+ pr QID .
+ pr CONVERSION .
+
+ sorts Change Changes .
+ subsort Change < Changes .
+
+ *** Start or end of a delivery in a client, with its outcome
+ op begin : Oid Oid Delivery -> Change [ctor] .
+ op end : Oid Oid Delivery String -> Change [ctor] .
+ op none : -> Changes [ctor] .
+ op _;;;_ : Changes Changes -> Changes [ctor assoc id: none] .
+
+ *** The end that goes with a start is the first one of the same delivery and
+ *** client. `closing` marks where it goes
+ op closing : Object -> Change [ctor] .
+
+ vars DS DS' RU RU' : Deliveries .
+ vars TL TL' : TransitionList .
+ vars AS AS' : AttributeSet .
+ vars C C' : Configuration .
+ vars CH CH' : Changes .
+ vars R R' : RuleName .
+ vars K N J K' : Nat .
+ var  SE : Settings .
+ var  D : Delivery .
+ vars T T' : State .
+ var  RR : Results .
+ vars X S M : Oid .
+ var  PM : PubMsg .
+ vars V A : Value .
+ var  Sp : Object .
+ var  RE : Reply .
+ var  O : String .
+ var  H : Change .
+ var  I : MsgId .
+ var  P : NzNat .
+ var  E : Bool .
+ var  QI : Qid .
+ var  L : Log .
+
+ *** The changes of a run
+ op changes : ModelCheckResult -> Changes .
+ op changes : TransitionList -> Changes .
+ eq changes(counterexample(TL, TL')) = changes(TL TL') .
+ eq changes({T, R} {T', R'} TL) = step(T, R, T') ;;; changes({T', R'} TL) .
+ eq changes(TL) = none [owise] .
+
+ op isDone : RuleName -> Bool .
+ eq isDone('done) = true .
+ eq isDone('done-next) = true .
+ eq isDone('done-last) = true .
+ eq isDone(R) = false [owise] .
+
+ *** The changes of a step, client by client: first what ends
+ op step : State RuleName State -> Changes .
+ eq step({< X : Client | subscription : S, running : RU, errors : K, settings : SE, AS > C}, R,
+         {< X : Client | running : RU', errors : K', AS' > C'})
+  = (if isDone(R) then ends(X, S, minus(RU, RU'), if K' < K then "failed" else outcome(SE, RU, RU') fi)
+     else none fi)
+    ;;; begins(X, S, minus(RU', RU)) ;;; step({C}, R, {C'}) .
+ eq step(T, R, T') = none [owise] .
+
+ op minus : Deliveries Deliveries -> Deliveries .
+ eq minus(D & DS, D & DS') = minus(DS, DS') .
+ eq minus(DS, DS') = DS [owise] .
+
+ ops begins : Oid Oid Deliveries -> Changes .
+ eq begins(X, S, nobody) = none .
+ eq begins(X, S, D & DS) = begin(X, S, D) ;;; begins(X, S, DS) .
+
+ op ends : Oid Oid Deliveries String -> Changes .
+ eq ends(X, S, nobody, O) = none .
+ eq ends(X, S, D, O) = end(X, S, D, O) .
+
+ *** Without a transient exception, the outcome depends only on the message
+ op outcome : Settings Deliveries Deliveries -> String .
+ ceq outcome(SE, RU, RU') = name(L) if D := minus(RU, RU') /\ result(L, RE, E, N) := results(msgOf(D), SE, 0) .
+ eq outcome(SE, RU, RU') = "" [owise] .
+
+ op name : Log -> String .
+ eq name(processed(PM) | L) = "processed" .
+ eq name(unrecoverable(PM) | L) = "unrecoverable" .
+ eq name(filtered(PM) | L) = "filtered" .
+ eq name(undecodable(PM) | L) = "undecodable" .
+ eq name(L) = "escaped" [owise] .
+
+ *** The messages of Linoleum, for one message in one subscription. As in
+ *** Linoleum, the start already carries the whole span
+ op trace : Oid MsgId Oid Changes -> Trace .
+ eq trace(M, I, S, CH) = spansOf(M, I, S, CH, 1) .
+
+ op spansOf : Oid MsgId Oid Changes Nat -> Trace .
+ eq spansOf(M, I, S, none, J) = mt .
+ ceq spansOf(M, I, S, begin(X, S, d(m(I, V, A), N)) ;;; CH, J)
+   = spanStart(M, Sp) ;; spansOf(M, I, S, close(X, d(m(I, V, A), N), CH, Sp), s J)
+  if O := outcomeIn(X, d(m(I, V, A), N), CH) /\ O =/= "" /\ Sp := process(I, S, N, O, J) .
+ eq spansOf(M, I, S, closing(Sp) ;;; CH, J) = spanEnd(M, Sp) ;; spansOf(M, I, S, CH, J) .
+ eq spansOf(M, I, S, H ;;; CH, J) = spansOf(M, I, S, CH, J) [owise] .
+
+ *** The outcome of the next end; "" if the delivery does not end
+ op outcomeIn : Oid Delivery Changes -> String .
+ eq outcomeIn(X, D, none) = "" .
+ eq outcomeIn(X, D, begin(X, S, D) ;;; CH) = "" .
+ eq outcomeIn(X, D, end(X, S, D, O) ;;; CH) = O .
+ eq outcomeIn(X, D, H ;;; CH) = outcomeIn(X, D, CH) [owise] .
+
+ op close : Oid Delivery Changes Object -> Changes .
+ eq close(X, D, end(X, S, D, O) ;;; CH, Sp) = closing(Sp) ;;; CH .
+ eq close(X, D, H ;;; CH, Sp) = H ;;; close(X, D, CH, Sp) [owise] .
+
+ op process : MsgId Oid Nat String Nat -> Object .
+ eq process(I, S, N, O, J)
+  = < span(string(J, 10)) : Span | traceId : text(I), spanId : string(J, 10), parentSpanId : "",
+      name : "process", startTimeUnixNano : 0, endTimeUnixNano : 0,
+      attributes : ["messaging.message.id", text(I)]
+                   ["messaging.destination.subscription.name", text(S)]
+                   ["gcp.pubsub.message.delivery_attempt", string(N, 10)]
+                   ["rele.outcome", O],
+      events : noEvents > .
+
+ op text : MsgId -> String .
+ op text : Oid -> String .
+ eq text(QI) = string(QI) .
+ eq text(copy(QI, P)) = string(QI) + "#" + string(P, 10) .
+ eq text(subscription(N)) = "subscription(" + string(N, 10) + ")" .
+endom
+
+*** The property: a message that has been processed is not processed again
+omod SPAN-PROPS is
+ inc RUN-TO-SPANS .
+
+ op processedOk : -> Atom [ctor] .
+
+ var  Sp : Object .
+ var  M : Oid .
+
+ eq processedOk holds spanStart(M, Sp) = false .
+ eq processedOk holds spanEnd(M, Sp) = attributeForKey("rele.outcome", Sp) == "processed" .
+
+ op noReprocessing : -> Formula .
+ eq noReprocessing = [] (processedOk -> O [] ~ processedOk) .
+
+ op spanMonitor : -> Oid .
+ eq spanMonitor = span("monitor") .
+endom

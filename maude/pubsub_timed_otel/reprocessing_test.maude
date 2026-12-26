@@ -1,0 +1,72 @@
+*** The same property without spans, and compared with the monitor.
+***
+*** For each of the 12 cases of run_to_spans_test.maude:
+***  - compare: the same run, with the monitor on its spans and with its states;
+***  - modelCheck: all the runs of the scenario, only with the states.
+load reprocessing.maude
+
+omod REPROCESSING-TEST is
+ inc REPROCESSING-COMPARED .
+
+ vars F G : Formula .
+
+ op _then_ : Formula Formula -> Formula .
+ eq F then G = <> (F /\ <> G) .
+endom
+
+*** 1. A worker is stopped and starts again
+*** Expected: spans: violated states: true; and the same for the
+*** counterexample found among all the runs
+red compare(stopped(1), <> someDuplicate, 'a, subscription(0)) .
+red both(modelCheck(stopped(1), neverTwice('a, subscription(0))), 'a, subscription(0)) .
+
+*** 2. A worker is killed
+*** Expected: spans: undecided states: false; true
+red compare(killed(1), log(client(0), interrupted(a)) then log(client(0), processed(a)), 'a, subscription(0)) .
+red modelCheck(killed(1), neverTwice('a, subscription(0))) .
+
+*** 3. The handler fails once
+*** Expected: spans: undecided states: false; true
+red compare(small(1, 0, nothing), log(client(0), failed(a)) then log(client(0), processed(a)), 'a, subscription(0)) .
+red modelCheck(small(1, 0, nothing), neverTwice('a, subscription(0))) .
+*** Expected: spans: undecided states: false; true
+red compare(small(1, 0, nothing), log(client(0), failed(a)) then log(client(0), processed(a)), 'c, subscription(0)) .
+red modelCheck(small(1, 0, nothing), neverTwice('c, subscription(0))) .
+
+*** 4. Without faults
+*** Expected: spans: undecided states: false; true
+red compare(init, <> everythingHandled, 'a, subscription(0)) .
+red modelCheck(init, neverTwice('a, subscription(0))) .
+*** Expected: spans: undecided states: false; true
+red compare(init, <> everythingHandled, 'b, subscription(0)) .
+red modelCheck(init, neverTwice('b, subscription(0))) .
+*** Expected: spans: undecided states: false; true
+red compare(init, <> everythingHandled, 'c, subscription(0)) .
+red modelCheck(init, neverTwice('c, subscription(0))) .
+*** Expected: spans: undecided states: false; true
+red compare(init, <> everythingHandled, 'd, subscription(0)) .
+red modelCheck(init, neverTwice('d, subscription(0))) .
+*** Expected: spans: undecided states: false; true
+red compare(init, <> everythingHandled, 'e, subscription(1)) .
+red modelCheck(init, neverTwice('e, subscription(1))) .
+
+*** 5. Two workers, and one of them is stopped
+*** Expected: spans: violated states: true; and the same for the
+*** counterexample found among all the runs
+red compare(twoWorkers(0, 0, to process(0) from system : sigterm), <> byBothWorkers(a), 'a, subscription(0)) .
+red both(modelCheck(twoWorkers(0, 0, to process(0) from system : sigterm), neverTwice('a, subscription(0))), 'a, subscription(0)) .
+
+*** 6. A message that is not UTF-8
+*** Expected: spans: undecided states: false; true
+red compare(poisonSame(0), <> processDown, 'p, subscription(0)) .
+red modelCheck(poisonSame(0), neverTwice('p, subscription(0))) .
+
+*** 7. An exception in a hook after the ACK
+*** Expected: spans: undecided states: false; true
+red compare(middlewares(smallPubs, hookRaises(postSuccess), noMiddleware, 0), <> processDown, 'a, subscription(0)) .
+red modelCheck(middlewares(smallPubs, hookRaises(postSuccess), noMiddleware, 0), neverTwice('a, subscription(0))) .
+
+*** One run is not all of them: this one of the first case has no duplicate, and
+*** the monitor cannot say that the scenario has none
+*** Expected: spans: undecided states: false
+red compare(stopped(1), (<> smallHandled) /\ neverTwice('a, subscription(0)), 'a, subscription(0)) .

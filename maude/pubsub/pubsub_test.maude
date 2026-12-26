@@ -18,16 +18,23 @@ load pubsub.maude
 mod TEST is
  pr PUBSUB-SEMANTICS .
 
+ vars PUBS HS C : Configuration .
+ var  RS : RestartPolicy .
+ var  RK : ErrorKindSet .
+ var  AS : AttributeSet .
+ vars KEY O V : String .
+ var  SET : Object .
  vars N K : Nat .
+ var  R : Float .
  var  S : Seed .
- vars PUBS HS : Configuration .
+ var  M : Bool .
 
  op payload : -> Value .
  eq payload = v("customer_id" |-> v(123)) .
 
  op attrs : String String String -> Value .  *** key, origin, version
- eq attrs(K:String, O:String, V:String) =
-      v(("key" |-> v(K:String), "origin" |-> v(O:String), "version" |-> v(V:String))) .
+ eq attrs(KEY, O, V) =
+      v(("key" |-> v(KEY), "origin" |-> v(O), "version" |-> v(V))) .
 
  ops publisher0 publisher1 : -> Object .
  eq publisher0 = < publisher(0) : Publisher |
@@ -79,11 +86,11 @@ mod TEST is
  *** kills. Relé checks its clients every second; the grace period is the
  *** default one of Kubernetes, 30 s
  op workerProcess : Nat Nat RestartPolicy -> Object .
- eq workerProcess(N, K, RS:RestartPolicy)
+ eq workerProcess(N, K, RS)
   = < process(0) : Process | clients : client(0) & client(1), status : up,
                              stops : N, kills : K, gracePeriod : 30000,
                              checkInterval : between(0, 1000),
-                             restart : RS:RestartPolicy, crashes : 0 > .
+                             restart : RS, crashes : 0 > .
 
  *** Relé settings. settings(M, RK): UnrecoverableMiddleWare installed or
  *** not, and the kinds of exception that the application retries with a
@@ -96,9 +103,9 @@ mod TEST is
  eq newApp = settings(false, transient) .
 
  op settings : Bool ErrorKindSet -> Object .
- eq settings(M:Bool, RK:ErrorKindSet)
-  = < rele : Rele | filterSubsBy : noFilter, unrecoverableMiddleware : M:Bool,
-                    retryOn : RK:ErrorKindSet, ackDeadline : 60000, maxLease : 3600000 > .
+ eq settings(M, RK)
+  = < rele : Rele | filterSubsBy : noFilter, unrecoverableMiddleware : M,
+                    retryOn : RK, ackDeadline : 60000, maxLease : 3600000 > .
 
  *** scenario(N, S, Pubs): publishers Pubs, at most N faults, seed S
  op scenario : Nat Seed Configuration -> System .
@@ -110,13 +117,13 @@ mod TEST is
 
  *** ...and Relé settings SET
  op scenario : Nat Seed Configuration Configuration Object -> System .
- eq scenario(N, S, PUBS, HS, SET:Object) =
+ eq scenario(N, S, PUBS, HS, SET) =
       { < env : Env | faults : N, errorWeight : 0.1, ackLossWeight : 0.05,
                       leaseLossWeight : 0.05,
                       publishLatency : between(5, 50), ackLatency : between(1, 20),
                       dispatchTime : between(1, 5), seed : S >
         < clock : Clock | now : 0 >
-        SET:Object
+        SET
         PUBS
         topic0
         subscription0 subscription1
@@ -163,14 +170,15 @@ mod TEST is
 
  *** The same system where acks are never lost (to isolate other faults)
  op noAckLoss : System -> System .
- eq noAckLoss({ < env : Env | ackLossWeight : R:Float, AS:AttributeSet > C:Configuration })
-  = { < env : Env | ackLossWeight : 0.0, AS:AttributeSet > C:Configuration } .
+ eq noAckLoss({ < env : Env | ackLossWeight : R, AS > C })
+  = { < env : Env | ackLossWeight : 0.0, AS > C } .
+
  *** The same system whose process can be stopped N times and killed K
  *** times, and is started again according to RS
  op withProcess : System Nat Nat RestartPolicy -> System .
- eq withProcess({ < process(0) : Process | AS:AttributeSet > C:Configuration },
-                N, K, RS:RestartPolicy)
-  = { workerProcess(N, K, RS:RestartPolicy) C:Configuration } .
+ eq withProcess({ < process(0) : Process | AS > C },
+                N, K, RS)
+  = { workerProcess(N, K, RS) C } .
 
  op starting : -> Interval .
  eq starting = between(5000, 20000) .
@@ -179,9 +187,11 @@ mod TEST is
  ops stopped killed : Nat -> System .
  eq stopped(N) = withProcess(small(0), N, 0, starting) .
  eq killed(N) = withProcess(small(0), 0, N, starting) .
+
  *** ...where the process is stopped once and nobody starts it again
  op stoppedForGood : -> System .
  eq stoppedForGood = withProcess(small(0), 1, 0, never) .
+
  *** ...with a handler slower than the grace period
  op slowStopped : -> System .
  eq slowStopped = withProcess(slow(0), 1, 0, starting) .
@@ -192,19 +202,20 @@ mod TEST is
  eq poisonPubs = < publisher(0) : Publisher |
                    outbox : pub(topic(0), payload, attrs("a", "api", "1.0"), 0) ;
                             pub(topic(0), notUtf8, attrs("p", "user", "3.0"), 50) > .
+
  op poison : RestartPolicy -> System .
- eq poison(RS:RestartPolicy) = withProcess(scenario(0, fixed, poisonPubs), 0, 0, RS:RestartPolicy) .
+ eq poison(RS) = withProcess(scenario(0, fixed, poisonPubs), 0, 0, RS) .
 
  *** ...the same when "p" is published to another topic, whose only
  *** subscription is subscription(1): "a" is being handled by the other client
  op poisonOther : RestartPolicy -> System .
- eq poisonOther(RS:RestartPolicy)
+ eq poisonOther(RS)
   = withProcess(scenario(0, fixed,
                   < publisher(0) : Publisher |
                     outbox : pub(topic(0), payload, attrs("a", "api", "1.0"), 0) ;
                              pub(topic(1), notUtf8, attrs("p", "user", "3.0"), 50) >
                   < topic(1) : Topic | subscriptions : subscription(1), nextId : 100 >),
-                0, 0, RS:RestartPolicy) .
+                0, 0, RS) .
 endm
 
 *** Try for instance: rew init(0) .  or  rew initSim(0, 1) .

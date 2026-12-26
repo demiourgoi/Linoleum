@@ -1,0 +1,132 @@
+Results of run_model_checks.maude and controls.maude with the timed model of
+../pubsub_timed (100 rules), 2026-12-25.
+
+1. TRIGGERS. RULES-MIN has 101 rules, one of them of the stopwatch: 96 have one
+   object and one trigger. The other five are tick, sendDelayed, sendNil,
+   msgArrival and msgLost. No rule is triggered by a message of an object to
+   itself.
+
+2. USE. 99 of the 101 rules can be applied in some of the 46 scenarios.
+   late-accepted and late-refused need SLOW-ANSWERS (lateAccepted, lateRefused).
+
+3. INVARIANTS. No violation, and time never stops. There are 18.
+   RULES-MIN: the 46 scenarios, complete (100936 states in all), and
+     stopStarting, killStarting and failStarting, complete.
+   RULES-MIN-RENEW: oneCredit, ackAtExpiry, backoffAtExpiry, forwardAtExpiry,
+     nackAtExpiry, lostAcks, retention, oldSubscription and poisonOne, complete;
+     deadLetter5to7, partial (60 steps).
+   RULES-MINMAX: signalsWhenDown, noTopicFree, noTopicBlocking, timed,
+     offlineAndKill, stopAndKill, oneCredit, lostCall, slowHandlerStop,
+     hookPrePublish, sameSubscription, newSubscription, crashAndKill,
+     stopStarting, killStarting, failStarting, setupFails, killAtDelivery,
+     stopNewTopic, offlineAndMessage, stopOpening, killedTwice, offlineOpening
+     and offlineAtStart, complete; poisonOne and hookPre (50 steps), sameTopic
+     and poisonOpening (30 steps), partial. The others have not been run.
+   SLOW-ANSWERS: lateAccepted and lateRefused, complete.
+   SLOW-SETUP: stopStarting, killStarting, failStarting, hookPre, crashAndKill
+     and poisonOpening, complete.
+
+CONTROLS (controls.maude). The 26 faults made on purpose are found.
+
+SCENARIOS WHERE EACH RULE IS APPLIED (RULES-MIN; from another exploration, state
+by state)
+
+accepted: hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish deadLetter5 setupFails lostAcks forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill oldSubscription twoUp deadLetter3to7 lostCalls hookPostProcess retention allCallsLost stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+ack: hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish deadLetter5 lostAcks forwardAtExpiry nackAtExpiry offlineAndMessage oldSubscription twoUp deadLetter3to7 lostCalls hookPostProcess allCallsLost stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage crashThenStop deadLetter5to7
+all-opened: killedTwice sameSubscription offlineAndKill stopAndKill newSubscription hookPre offlineAtStart oldSubscription hookPostProcess offlineOpening stopWithQueue sameTopic stopOpening poisonOpening crashThenStop
+already-exists: sameSubscription
+arrives: hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish deadLetter5 setupFails lostAcks forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill oldSubscription twoUp deadLetter3to7 lostCalls hookPostProcess allCallsLost stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+arrives-retained: retention
+attach: sameSubscription newSubscription sameTopic
+backend-filtered: oldSubscription lostExtension poisonOthers
+backoff: retention backoffAtExpiry poisonOthers crashThenStop deadLetter5to7
+backoff-expired: retention backoffAtExpiry poisonOthers crashThenStop deadLetter5to7
+call: lostCall lostCalls allCallsLost
+call-timeout: lostCall lostCalls allCallsLost
+client-ended: offlineOpening poisonOne poisonOthers stopOpening poisonOpening crashThenStop
+client-opened: offlineAtStart offlineOpening stopOpening poisonOpening crashThenStop
+close: stopAndKill hookPre slowHandlerStop crashAndKill hookPostProcess stopWithQueue poisonOne poisonOthers stopOpening poisonOpening crashThenStop
+close-stream: signalsWhenDown killedTwice offlineAndKill stopAndKill hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill offlineAtStart hookPostProcess offlineOpening stopWithQueue poisonOne poisonOthers stopOpening twoKilled poisonOpening crashThenStop
+confirmed: hookPrePublish lostCall hookPostPublish hookPre hookPostProcess allCallsLost
+connected: killedTwice sameSubscription offlineAndKill stopAndKill newSubscription hookPre offlineAtStart oldSubscription hookPostProcess offlineOpening stopWithQueue sameTopic stopOpening poisonOpening crashThenStop
+consume: killedTwice sameSubscription offlineAndKill stopAndKill newSubscription hookPre offlineAtStart oldSubscription hookPostProcess offlineOpening stopWithQueue sameTopic stopOpening poisonOpening crashThenStop
+crash: hookPre crashAndKill hookPostProcess poisonOne poisonOthers poisonOpening crashThenStop
+create: sameSubscription newSubscription sameTopic
+create-topic: sameSubscription newSubscription stopNewTopic sameTopic
+deliver: hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish deadLetter5 lostAcks forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill oldSubscription twoUp deadLetter3to7 lostCalls hookPostProcess retention allCallsLost stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+deliver-to-nobody: killAtDelivery
+done: hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish deadLetter5 lostAcks forwardAtExpiry nackAtExpiry hookPre crashAndKill oldSubscription twoUp deadLetter3to7 lostCalls hookPostProcess retention allCallsLost stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+done-last: offlineAndMessage hookPostProcess stopWithQueue poisonOne poisonOthers crashThenStop
+done-next: twoUp twoKilled
+enqueue: twoUp twoKilled
+escaped: hookPre crashAndKill hookPostProcess poisonOne poisonOthers poisonOpening crashThenStop
+escaped-early: poisonOpening
+exit: offlineAndKill stopAndKill hookPre offlineAndMessage slowHandlerStop crashAndKill offlineAtStart hookPostProcess offlineOpening stopWithQueue poisonOne poisonOthers stopOpening poisonOpening crashThenStop
+expire: timed
+extend: hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish deadLetter5 lostAcks forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill oldSubscription twoUp deadLetter3to7 lostCalls hookPostProcess retention allCallsLost stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+fanout: hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish deadLetter5 setupFails lostAcks forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill oldSubscription twoUp deadLetter3to7 lostCalls hookPostProcess retention allCallsLost stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+finish: offlineAndKill offlineAndMessage offlineAtStart offlineOpening poisonOne poisonOthers poisonOpening crashThenStop
+forward: deadLetter5 forwardAtExpiry deadLetter3to7 deadLetter5to7
+give-up-timeout: allCallsLost
+grace-expired: slowHandlerStop
+hold-expired: keptMessage
+hold-only: offlineAndMessage
+kill: signalsWhenDown killedTwice offlineAndKill stopAndKill hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill offlineAtStart hookPostProcess offlineOpening stopWithQueue poisonOne poisonOthers stopOpening twoKilled poisonOpening crashThenStop
+killed: signalsWhenDown killedTwice offlineAndKill stopAndKill killAtDelivery crashAndKill twoKilled
+late-ack: ackAtExpiry forwardAtExpiry nackAtExpiry lostExtension backoffAtExpiry
+late-answer: killedTwice setupFails stopNewTopic
+late-close: stopAndKill crashAndKill
+late-ended: offlineAndKill stopAndKill crashAndKill
+late-escaped: crashAndKill
+late-finish: offlineAndKill
+late-nack: forwardAtExpiry nackAtExpiry backoffAtExpiry
+late-offline: signalsWhenDown offlineAndKill
+late-setup-failed: signalsWhenDown
+late-sigkill: signalsWhenDown offlineAndKill stopAndKill crashAndKill
+late-sigterm: signalsWhenDown stopAndKill crashThenStop
+msgArrival: noTopicBlocking noTopicFree timed signalsWhenDown hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish offlineAndKill deadLetter5 setupFails stopAndKill lostAcks newSubscription forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill offlineAtStart oldSubscription twoUp stopNewTopic deadLetter3to7 lostCalls hookPostProcess retention allCallsLost offlineOpening stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers stopOpening twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+msgLost: lostCall ackAtExpiry lostAcks forwardAtExpiry nackAtExpiry lostCalls allCallsLost lostExtension backoffAtExpiry
+nack: deadLetter5 forwardAtExpiry nackAtExpiry hookPre crashAndKill deadLetter3to7 retention poisonOne backoffAtExpiry poisonOthers poisonOpening crashThenStop deadLetter5to7
+next-setup: setupFails offlineAtStart offlineOpening stopOpening poisonOpening crashThenStop
+next-step: sameSubscription newSubscription stopNewTopic sameTopic
+no-backoff: ackAtExpiry deadLetter5 lostAcks forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill deadLetter3to7 hookPostProcess stopWithQueue poisonOne lostExtension twoKilled keptMessage poisonOpening crashThenStop
+no-connection: offlineAndKill offlineAndMessage offlineOpening
+no-connection-opening: offlineAtStart offlineOpening
+no-connection-starting: offlineAtStart
+no-topic: noTopicBlocking noTopicFree timed newSubscription stopNewTopic
+no-topic-yet: sameSubscription newSubscription stopNewTopic sameTopic
+nobody-waits-failure: noTopicFree timed newSubscription stopNewTopic allCallsLost
+nobody-waits-success: lostCall ackAtExpiry oneCredit killedTwice sameSubscription deadLetter5 setupFails lostAcks forwardAtExpiry nackAtExpiry offlineAndMessage slowHandlerStop killAtDelivery crashAndKill oldSubscription twoUp deadLetter3to7 lostCalls retention allCallsLost stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+not-retained: retention
+open: killedTwice sameSubscription offlineAndKill stopAndKill newSubscription hookPre offlineAtStart oldSubscription hookPostProcess offlineOpening stopWithQueue sameTopic stopOpening poisonOpening crashThenStop
+open-stream: killedTwice sameSubscription offlineAndKill stopAndKill newSubscription hookPre offlineAtStart oldSubscription hookPostProcess offlineOpening stopWithQueue sameTopic stopOpening poisonOpening crashThenStop
+pre-publish-raises: hookPrePublish
+publish: noTopicFree timed ackAtExpiry oneCredit killedTwice sameSubscription deadLetter5 setupFails lostAcks newSubscription forwardAtExpiry nackAtExpiry offlineAndMessage slowHandlerStop killAtDelivery crashAndKill oldSubscription twoUp stopNewTopic deadLetter3to7 lostCalls retention stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+publish-blocking: noTopicBlocking hookPrePublish lostCall hookPostPublish hookPre hookPostProcess allCallsLost
+publish-error: noTopicBlocking
+publish-timeout: lostCall allCallsLost
+published-all: noTopicBlocking noTopicFree timed signalsWhenDown hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish offlineAndKill deadLetter5 setupFails stopAndKill lostAcks newSubscription forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill oldSubscription twoUp stopNewTopic deadLetter3to7 lostCalls hookPostProcess retention allCallsLost stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+ready: killedTwice sameSubscription offlineAndKill setupFails stopAndKill newSubscription hookPre offlineAtStart oldSubscription hookPostProcess offlineOpening stopWithQueue sameTopic stopOpening poisonOpening crashThenStop
+refused: noTopicBlocking noTopicFree timed newSubscription stopNewTopic
+renew: hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish offlineAndKill deadLetter5 stopAndKill lostAcks newSubscription forwardAtExpiry nackAtExpiry offlineAtStart oldSubscription twoUp deadLetter3to7 lostCalls hookPostProcess retention allCallsLost offlineOpening stopWithQueue sameTopic lostExtension backoffAtExpiry stopOpening twoKilled keptMessage crashThenStop deadLetter5to7
+restart: killedTwice sameSubscription offlineAndKill setupFails stopAndKill newSubscription hookPre offlineAtStart oldSubscription stopNewTopic hookPostProcess offlineOpening stopWithQueue sameTopic stopOpening poisonOpening crashThenStop
+run: hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish deadLetter5 lostAcks forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill oldSubscription twoUp deadLetter3to7 lostCalls hookPostProcess retention allCallsLost stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+send: noTopicBlocking noTopicFree timed hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish deadLetter5 setupFails lostAcks newSubscription forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill oldSubscription twoUp stopNewTopic deadLetter3to7 lostCalls hookPostProcess retention allCallsLost stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+sendDelayed: noTopicBlocking noTopicFree timed signalsWhenDown hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish offlineAndKill deadLetter5 setupFails stopAndKill lostAcks newSubscription forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill offlineAtStart oldSubscription twoUp stopNewTopic deadLetter3to7 lostCalls hookPostProcess retention allCallsLost offlineOpening stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers stopOpening twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+sendNil: noTopicBlocking noTopicFree timed signalsWhenDown hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish offlineAndKill deadLetter5 setupFails stopAndKill lostAcks newSubscription forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill offlineAtStart oldSubscription twoUp stopNewTopic deadLetter3to7 lostCalls hookPostProcess retention allCallsLost offlineOpening stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers stopOpening twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+setup: killedTwice sameSubscription offlineAndKill setupFails stopAndKill newSubscription hookPre offlineAtStart oldSubscription stopNewTopic hookPostProcess offlineOpening stopWithQueue sameTopic stopOpening poisonOpening crashThenStop
+setup-conflict: sameSubscription sameTopic
+setup-failed: setupFails
+setup-raises: sameSubscription sameTopic
+stop: stopAndKill slowHandlerStop stopWithQueue stopOpening
+stop-draining: crashThenStop
+stop-opening: stopOpening
+stop-starting: killedTwice stopNewTopic
+tick: noTopicBlocking noTopicFree timed signalsWhenDown hookPrePublish lostCall ackAtExpiry oneCredit killedTwice sameSubscription hookPostPublish offlineAndKill deadLetter5 setupFails stopAndKill lostAcks newSubscription forwardAtExpiry nackAtExpiry hookPre offlineAndMessage slowHandlerStop killAtDelivery crashAndKill offlineAtStart oldSubscription twoUp stopNewTopic deadLetter3to7 lostCalls hookPostProcess retention allCallsLost offlineOpening stopWithQueue poisonOne sameTopic lostExtension backoffAtExpiry poisonOthers stopOpening twoKilled keptMessage poisonOpening crashThenStop deadLetter5to7
+topic-created: sameSubscription newSubscription stopNewTopic sameTopic
+topic-exists: sameTopic
+topic-found: killedTwice sameSubscription offlineAndKill setupFails stopAndKill newSubscription hookPre offlineAtStart oldSubscription hookPostProcess offlineOpening stopWithQueue sameTopic stopOpening poisonOpening crashThenStop
+topic-missing: sameSubscription newSubscription stopNewTopic sameTopic
+total-timeout: allCallsLost
+update: oldSubscription crashThenStop
+update-nothing: killedTwice offlineAndKill setupFails stopAndKill hookPre offlineAtStart hookPostProcess offlineOpening stopWithQueue sameTopic stopOpening poisonOpening crashThenStop

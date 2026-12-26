@@ -1,0 +1,42 @@
+*** The checks of model_checks.maude for RULES-MIN. To check another version of
+*** the model, change the module in ORDER and the load at the top of
+*** model_checks.maude.
+load model_checks.maude
+
+fmod ORDER is
+ pr MODEL-CHECKS .
+
+ *** The scenarios, from the smallest one, so that the first use is found soon
+ ops all part1 part2 part3 : -> QidList .
+ eq all = part1 part2 part3 .
+ eq part1 = 'signalsWhenDown 'noTopicFree 'noTopicBlocking 'timed 'hookPrePublish 'offlineAndKill
+            'setupFails 'stopAndKill 'sameSubscription 'newSubscription 'ackAtExpiry 'slowHandlerStop
+            'lostCall 'crashAndKill 'offlineAndMessage 'killedTwice 'deadLetter5 'oneCredit
+            'backoffAtExpiry 'forwardAtExpiry 'hookPostPublish 'stopNewTopic 'nackAtExpiry 'hookPre
+            'retention 'oldSubscription 'lostAcks 'deadLetter3to7 'hookPostProcess
+            'poisonOne 'lostExtension 'offlineAtStart 'lostCalls 'killAtDelivery 'sameTopic 'twoUp .
+ eq part2 = 'keptMessage 'allCallsLost 'offlineOpening 'stopWithQueue 'poisonOthers 'crashThenStop .
+ eq part3 = 'stopOpening 'twoKilled 'poisonOpening 'deadLetter5to7 .
+
+ op model : -> Qid .
+ eq model = 'RULES-MIN .
+endfm
+
+set print color off .
+*** 1. Expected: only tick and the rules of the network
+red in ORDER : notTriggered(model) .
+*** The rules that an object triggers with a message to itself. Expected: none
+red in ORDER : selfTriggered(model) .
+*** 2. Expected: no rule isUnused, except late-accepted and late-refused...
+red in ORDER : uses(model, all, unbounded) .
+*** ...which need answers that come after the timeout of their call
+red in ORDER : usesOnly('SLOW-ANSWERS, 'late-accepted ; 'late-refused, 'lateAccepted 'lateRefused, unbounded) .
+*** 3. Expected: none, in all of them
+red in ORDER : violations(model, part1, unbounded) .
+red in ORDER : violations(model, part2, unbounded) .
+red in ORDER : violations(model, part3, unbounded) .
+*** The same, when creating a subscription takes longer than starting again
+red in ORDER : usesOnly('SLOW-SETUP, 'late-answer, 'stopStarting 'killStarting 'failStarting, unbounded) .
+red in ORDER : violations('SLOW-SETUP, 'stopStarting 'killStarting 'failStarting, unbounded) .
+*** ...or when a process takes some time until it looks at its clients
+red in ORDER : violations('SLOW-SETUP, 'hookPre 'crashAndKill 'poisonOpening, unbounded) .

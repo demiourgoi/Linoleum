@@ -8,26 +8,38 @@ load pubsub_timed.maude
 omod TIMED-TEST is
  pr TIMED-SYNTAX .
 
- vars N K E : Nat .
+ *** The same system with a stopwatch of T ms, for the timed properties
+ class Watch | expired : Bool .
+ subclass Watch < Timed .
+ op watch : -> Oid [ctor] .
+ op timeout : -> TimerData [ctor] .
+
+ var  CF : Configuration .
+ var  ST : ProcessStatus .
+ var  RP : RetryPolicy .
+ vars N K E J F : Nat .
  vars OB OB' : Outbox .
  vars RS TI : TimeInf .
- var  ML : MsgList .
- vars CF : Configuration .
- var  LK : LossKinds .
- var  B : Bool .
- vars J F : Nat .
- var  C : Cond .
- var  RP : RetryPolicy .
  var  DL : DeadLetter .
- var  SS : Streams .
+ var  LK : LossKinds .
  var  SC : SubConfig .
+ vars CH CH' : Chain .
  var  SE : Settings .
- var  ST : ProcessStatus .
+ var  ML : MsgList .
+ var  SS : Streams .
  var  OS : OidList .
- var  CH : Chain .
+ vars O V : String .
+ var  CT : Content .
+ var  T : NzNat .
+ var  B : Bool .
+ var  C : Cond .
+ var  H : Hook .
+ var  X : Oid .
+ var  M : Msg .
 
  op attrs : String String -> Value .  *** origin, version
- eq attrs(O:String, V:String) = v(("origin" |-> v(O:String), "version" |-> v(V:String))) .
+ eq attrs(O, V) = v(("origin" |-> v(O), "version" |-> v(V))) .
+
  op payload : -> Value .
  eq payload = v("customer_id" |-> v(123)) .
 
@@ -43,48 +55,66 @@ omod TIMED-TEST is
 
  *** Publisher of Relé with the one of Google. publ: does not block.
  *** publisher(N) publishes for the first time in the ms N * 50, if it has
- *** something to publish; with publFrom, in the ms T
+ *** something to publish; with publFrom, in the ms J
  ops publ publBlocking : Nat Outbox -> Configuration .
- op publisherPair : Nat Outbox Bool Chain -> Configuration .
- op publFrom : Nat Nat Outbox -> Configuration .
- op pairFrom : TimeInf Nat Outbox Bool Chain -> Configuration .
  eq publ(N, OB) = publisherPair(N, OB, false, noMiddleware) .
  eq publBlocking(N, OB) = publisherPair(N, OB, true, noMiddleware) .
- eq publFrom(T:Nat, N, OB) = pairFrom(T:Nat, N, OB, false, noMiddleware) .
+
+ op publisherPair : Nat Outbox Bool Chain -> Configuration .
  eq publisherPair(N, OB, B, CH) = pairFrom(firstPub(N, OB), N, OB, B, CH) .
+
+ op publFrom : Nat Nat Outbox -> Configuration .
+ eq publFrom(J, N, OB) = pairFrom(J, N, OB, false, noMiddleware) .
+
+ op pairFrom : TimeInf Nat Outbox Bool Chain -> Configuration .
  eq pairFrom(TI, N, OB, B, CH)
   = < publisher(N) : Publisher | outbox : OB, google : google(N), blocking : B, timeout : 3000,
         raiseException : true, middlewares : CH, log : noLog, timers : [TI ; 1 ; nextPub] >
     < google(N) : PublisherClient | publisher : publisher(N), calls : noCalls, log : noLog,
         timers : noTimer > .
+
  op firstPub : Nat Outbox -> TimeInf .
  eq firstPub(N, noPubs) = inf .
  eq firstPub(N, OB) = N * 50 [owise] .
+
  *** Existing subscription: number, streams, filter, retry policy, dead letter
  *** topic, retention. Flow control of the client: 1000 messages
  op sub : Nat Streams Cond RetryPolicy DeadLetter TimeInf -> Object .
  eq sub(N, SS, C, RP, DL, TI)
   = < subscription(N) : Subscription | exists : true, streams : SS, backendFilter : C,
-        retryPolicy : RP, deadLetter : DL, retention : TI, backlog : noEntries, timers : noTimer > .
+        retryPolicy : RP, deadLetter : DL, retention : TI, backlog : noEntries, timers : [inf ; 1 ; delivering] > .
+
  op open : Nat -> Stream .
  eq open(N) = stream(client(N), 1000, streamDeadline) .
+
+ *** It has been open for some time, and it extends the leases again in 9 s.
  *** Client: number, subscription, process, what @sub says, exceptions, threads
  op cli : Nat Nat Nat SubConfig Nat Nat Settings -> Object .
  eq cli(N, K, J, SC, E, F, SE)
   = < client(N) : Client | subscription : subscription(K), process : process(J), wanted : SC,
         settings : SE, errors : E, raised : false, mode : streaming, maxMessages : 1000,
         maxLease : 3600000, extension : minExtension, longest : minExtension, acks : 0, counted : 0,
-        leaser : nobody, free : F, running : nobody,
-        queue : noQueue, log : noLog, timers : noTimer > .
+        free : F, running : nobody,
+        queue : noQueue, log : noLog, timers : [9000 ; 9000 ; renewing] > .
+
  *** The same before it opens for the first time
  op notOpen : Object -> Object .
- eq notOpen(< X:Oid : Client | >) = < X:Oid : Client | mode : closed > .
+ eq notOpen(< X : Client | >) = < X : Client | mode : closed, timers : noTimer > .
+
  op proc : Nat OidList ProcessStatus TimeInf -> Object .
  eq proc(N, OS, ST, RS)
   = < process(N) : Process | clients : OS, waitingFor : noOids, failed : noOids, status : ST,
+                             connection : 0, closed : none,
         gracePeriod : 30000, restarts : RS, timers : [inf ; 30000 ; grace] > .
+
+ *** It starts in T ms
+ op startsIn : NzNat Object -> Object .
+ eq startsIn(T, < X : Process | >)
+  = < X : Process | status : down, timers : [T ; T ; restarting] > .
+
  op top : Nat OidList -> Object .
  eq top(N, OS) = < topic(N) : Topic | exists : true, subscriptions : OS > .
+
  op netw : Nat LossKinds -> Object .
  eq netw(N, LK) = < net : Network | losses : N, kinds : LK > .
 
@@ -93,6 +123,7 @@ omod TIMED-TEST is
  ops config0 config1 : -> SubConfig .
  eq config0 = config(topic(0), noFilter, noRetryPolicy) .
  eq config1 = config(topic(0), "origin" = v("user"), retryPolicy(10000, 600000)) .
+
  ops set0 set1 : Chain -> Settings .
  eq set0(CH) = settings(inherit, noFilter, "version" = v("2.0"), CH) .
  eq set1(CH) = settings("version" = v("3.0"), noFilter, never, CH) .
@@ -121,13 +152,16 @@ omod TIMED-TEST is
  *** Small scenario: "a" goes only to subscription(0); "c" to both
  op smallPubs : -> Outbox .
  eq smallPubs = pub(topic(0), a, 50) ; pub(topic(0), c, 50) .
+
  *** small(E, N, LK): E exceptions and N losses; without anything else it is
  *** an older application, which has the middleware and does not NACK
  op small : Nat Nat LossKinds -> System .
  eq small(E, N, LK) = scenario(smallPubs, noPubs, 0, E, N, LK, unrecoverableMiddleware, 0, nil) .
+
  *** Newer application: NACKs the exceptions that retrying can fix
  op smallNewApp : Nat Nat LossKinds -> System .
  eq smallNewApp(E, N, LK) = scenario(smallPubs, noPubs, 0, E, N, LK, nackOn(transient), 0, nil) .
+
  *** A handler slower than the ack deadline
  op slow : Nat LossKinds TimeInf MsgList -> System .
  eq slow(N, LK, RS, ML)
@@ -141,12 +175,14 @@ omod TIMED-TEST is
                            to process(0) from system : sigterm) .
  eq killed(RS) = scenario(smallPubs, noPubs, 0, 0, 0, nothing, unrecoverableMiddleware, RS,
                           to process(0) from system : sigkill) .
+
  op slowStopped : -> System .
  eq slowStopped = slow(0, nothing, 1, to process(0) from system : sigterm) .
 
  *** The signal M comes T ms after the start
  op signalAt : NzNat Msg System -> System .
- eq signalAt(T:NzNat, M:Msg, { CF:Configuration }) = { CF:Configuration dly(M:Msg, T:NzNat) } .
+ eq signalAt(T, M, { CF }) = { CF dly(M, T) } .
+
  *** "p", which is not UTF-8, makes the process fail while "a" is in a slow
  *** handler of the other subscription; 3 s later the process is stopped
  op crashStopped : TimeInf -> System .
@@ -190,6 +226,7 @@ omod TIMED-TEST is
       cli(4, 2, 0, config(topic(3), noFilter, noRetryPolicy), 0, 1,
           settings(inherit, noFilter, never, noMiddleware))
       proc(0, client(0) client(4), up, 0) netw(0, nothing) } .
+
  *** The same without a dead letter topic, with a retention of TI ms
  op onlyRetention : TimeInf RetryPolicy -> System .
  eq onlyRetention(TI, RP)
@@ -206,6 +243,7 @@ omod TIMED-TEST is
       sub(0, open(0), noFilter, noRetryPolicy, noDeadLetter, inf)
       cli(0, 0, 0, config0, 0, 2, set0(unrecoverableMiddleware))
       proc(0, client(0), up, 0) netw(N, LK) } .
+
  *** The topic does not exist
  op noTopic : Bool -> System .
  eq noTopic(B)
@@ -215,16 +253,18 @@ omod TIMED-TEST is
  *** A chain of middlewares in the worker and another one in the publisher,
  *** which blocks. The worker starts again RS times
  op middlewares : Outbox Chain Chain TimeInf -> System .
- eq middlewares(OB, CH, CH':Chain, RS)
-  = { publisherPair(0, OB, true, CH':Chain) top(0, subscription(0))
+ eq middlewares(OB, CH, CH', RS)
+  = { publisherPair(0, OB, true, CH') top(0, subscription(0))
       sub(0, open(0), noFilter, noRetryPolicy, noDeadLetter, inf)
       cli(0, 0, 0, config0, 0, 2, set0(CH))
       proc(0, client(0), up, RS) netw(0, nothing) } .
+
  op onlyB : -> Outbox .
  eq onlyB = pub(topic(0), b, 50) .
+
  *** An exception with "a" in one of the hooks, and nothing else
  op hookRaises : Hook -> Chain .
- eq hookRaises(H:Hook) = raisesIn(H:Hook, "version" = v("1.0")) .
+ eq hookRaises(H) = raisesIn(H, "version" = v("1.0")) .
 
  *** The worker starts just before "a" and "c" are published. B: the subscription
  *** already existed, with the old filter version = 1.0
@@ -235,40 +275,37 @@ omod TIMED-TEST is
           subscriptions : (if B then subscription(0) else noOids fi) >
       < subscription(0) : Subscription | exists : B, streams : noStreams,
           backendFilter : (if B then "version" = v("1.0") else noFilter fi), retryPolicy : noRetryPolicy,
-          deadLetter : noDeadLetter, retention : inf, backlog : noEntries, timers : noTimer >
+          deadLetter : noDeadLetter, retention : inf, backlog : noEntries, timers : [inf ; 1 ; delivering] >
       notOpen(cli(0, 0, 0, config(topic(0), noFilter, retryPolicy(10000, 600000)), 0, 2, set0(noMiddleware)))
-      proc(0, client(0), down, 0) netw(0, nothing)
-      [to process(0) from process(0) : started] } .
+      startsIn(5000, proc(0, client(0), down, 0)) netw(0, nothing) } .
 
  *** Two workers with the same subscription start, the second one in the ms T,
  *** and neither the subscription nor its topic exists. Each one can start RS
  *** times more. "a" is published when they have finished
  op newTopic : NzNat TimeInf -> System .
- eq newTopic(T:NzNat, RS)
+ eq newTopic(T, RS)
   = { publFrom(60000, 0, pub(topic(0), a, 50))
       < topic(0) : Topic | exists : false, subscriptions : noOids >
       < subscription(0) : Subscription | exists : false, streams : noStreams, backendFilter : noFilter,
           retryPolicy : noRetryPolicy, deadLetter : noDeadLetter, retention : inf,
-          backlog : noEntries, timers : noTimer >
+          backlog : noEntries, timers : [inf ; 1 ; delivering] >
       notOpen(cli(0, 0, 0, config0, 0, 2, set0(noMiddleware)))
       notOpen(cli(3, 0, 1, config0, 0, 2, set0(noMiddleware)))
-      proc(0, client(0), down, RS) proc(1, client(3), down, RS) netw(0, nothing)
-      dly(to process(0) from process(0) : started, 1)
-      dly(to process(1) from process(1) : started, T:NzNat) } .
+      startsIn(1, proc(0, client(0), down, RS))
+      startsIn(T, proc(1, client(3), down, RS)) netw(0, nothing) } .
 
  *** A worker with two subscriptions starts, and gets a signal T ms later. "a"
  *** and "p", which is not UTF-8, wait for it in the first one. It is checked
  *** at 5050 and 5100 with the shortest delays, and the clients open after that
  op starting : NzNat Content TimeInf -> System .
- eq starting(T:NzNat, C:Content, RS)
-  = signalAt(T:NzNat, to process(0) from system : C:Content,
+ eq starting(T, CT, RS)
+  = signalAt(T, to process(0) from system : CT,
      { publ(0, pub(topic(2), a, 50) ; pub(topic(2), p, 50)) top(2, subscription(0)) top(0, noOids)
       sub(0, noStreams, noFilter, noRetryPolicy, noDeadLetter, inf)
       sub(1, noStreams, noFilter, noRetryPolicy, noDeadLetter, inf)
       notOpen(cli(0, 0, 0, config0, 0, 2, set0(unrecoverableMiddleware)))
       notOpen(cli(1, 1, 0, config0, 0, 1, set1(unrecoverableMiddleware)))
-      proc(0, client(0) client(1), down, RS) netw(0, nothing)
-      [to process(0) from process(0) : started] }) .
+      startsIn(5000, proc(0, client(0) client(1), down, RS)) netw(0, nothing) }) .
 
  *** The slow handler gets "a" and, after acking it, "e"; one ack can be lost
  op slowTwice : Nat LossKinds -> System .
@@ -287,19 +324,16 @@ omod TIMED-TEST is
       sub(0, stream(client(0), K, streamDeadline), noFilter, noRetryPolicy, noDeadLetter, inf)
       limit(K, cli(0, 0, 0, config0, E, 2, set0(unrecoverableMiddleware)))
       proc(0, client(0), up, 0) netw(0, nothing) } .
- op limit : Nat Object -> Object .
- eq limit(K, < X:Oid : Client | >) = < X:Oid : Client | maxMessages : K > .
 
- *** The same system with a stopwatch of T ms, for the timed properties
- class Watch | expired : Bool .
- subclass Watch < Timed .
- op watch : -> Oid [ctor] .
- op timeout : -> TimerData [ctor] .
+ op limit : Nat Object -> Object .
+ eq limit(K, < X : Client | >) = < X : Client | maxMessages : K > .
+
  op within : NzNat System -> System .
- eq within(T:NzNat, { CF }) = { CF < watch : Watch | timers : [T:NzNat ; T:NzNat ; timeout],
+ eq within(T, { CF }) = { CF < watch : Watch | timers : [T ; T ; timeout],
                                                      expired : false > } .
- rl [expire] : < watch : Watch | timers : [0 ; T:NzNat ; timeout] >
-            => < watch : Watch | timers : [inf ; T:NzNat ; timeout], expired : true > .
+
+ rl [expire] : < watch : Watch | timers : [0 ; T ; timeout] >
+            => < watch : Watch | timers : [inf ; T ; timeout], expired : true > .
 endom
 
 *** Delays by kind of message. fanoutDelay is a parameter: how long each
@@ -309,54 +343,51 @@ endom
 *** considers immediate, there is none
 omod TIMED-DELAYS is
  inc TIMED-TEST .
- vars X Y : Oid .
+
+ var  SC : SubConfig .
+ var  SP : SetupStep .
  var  D : Delivery .
+ vars X Y S : Oid .
  var  PM : PubMsg .
  var  C : Content .
- var  N : Nat .
- op fanoutDelay : -> TimeSet .
- op renewDelay : NzNat -> TimeSet .
- ops publishDelay answerDelay ackDelay checkDelay dispatchDelay restartDelay setupDelay
-     connectDelay signalDelay : -> TimeSet .
- op handlerDelay : Oid -> TimeSet .
- *** Wait before the call K of Google's publisher, retryDelay(K): any time up
- *** to this one
- op maxRetryDelay : NzNat -> NzNat .
- eq maxRetryDelay(s K) = min(60000, 100 * 4 ^ K) .
  var  ED : NzNat .
- var  K : Nat .
+ vars N K : Nat .
 
  eq values(to X from google(N) : publish(PM)) = publishDelay .
  eq values(to X from subscription(N) : publish(PM)) = publishDelay .
  eq values(to X from topic(N) : publish(PM)) = fanoutDelay .
  eq values(to X from Y : accepted(PM)) = answerDelay .
  eq values(to X from Y : refused(PM)) = answerDelay .
- eq values(to X from Y : nextCall(PM, K, VS:TimeSet)) = VS:TimeSet .
- eq values(to X from Y : createSubscription(S:Oid, SC:SubConfig, SP:SetupStep)) = setupDelay .
+ eq values(to X from Y : createSubscription(S, SC, SP)) = setupDelay .
  eq values(to X from Y : createTopic) = setupDelay .
  eq values(to X from Y : ack(D)) = ackDelay .
  eq values(to X from Y : nack(D)) = ackDelay .
- eq values(to X from Y : renew(D, ED)) = renewDelay(ED) .
- eq values(to X from Y : escaped) = checkDelay .
- eq values(to X from Y : done(D, false)) = dispatchDelay .
- eq values(to X from Y : done(D, true)) = handlerDelay(X) .
- eq values(to X from Y : started) = restartDelay .
- eq values(to X from Y : connected) = connectDelay .
  eq values(to X from Y : sigterm) = signalDelay .
  eq values(to X from Y : sigkill) = signalDelay .
  eq values(to X from Y : offline) = signalDelay .
  eq values(to X from system : setupFailed) = signalDelay .
  eq values(to X from Y : C) = 0 [owise] .
+
+ op fanoutDelay : -> TimeSet .
+ ops publishDelay answerDelay ackDelay setupDelay signalDelay : -> TimeSet .
  *** Before, during and after each handler
  eq signalDelay = 0, 30, 60, 120, 1000, 5000 .
+
+ *** Wait before the call K of Google's publisher, retryDelay(K): any time up
+ *** to this one
+ op maxRetryDelay : NzNat -> NzNat .
+ eq maxRetryDelay(s K) = min(60000, 100 * 4 ^ K) .
 endom
 
 *** The shortest delays, like the seed `fixed` of pubsub.maude
 omod TIMED-MIN is
  inc TIMED-DELAYS .
+
+ var  K : NzNat .
+
  eq publishDelay = 5 .
  eq answerDelay = 5 .
- eq retryDelay(K:NzNat) = 0 .
+ eq retryDelay(K) = 0 .
  eq setupDelay = 50 .
  eq connectDelay = 1 .
  eq ackDelay = 1 .
@@ -373,9 +404,12 @@ endom
 *** The shortest and the longest ones: each message takes either of them
 omod TIMED-MINMAX is
  inc TIMED-DELAYS .
+
+ var  K : NzNat .
+
  eq publishDelay = 5, 50 .
  eq answerDelay = 5, 50 .
- eq retryDelay(K:NzNat) = 0, maxRetryDelay(K:NzNat) .
+ eq retryDelay(K) = 0, maxRetryDelay(K) .
  eq setupDelay = 50, 500 .
  eq connectDelay = 1, 100 .
  eq ackDelay = 1, 20 .
@@ -389,15 +423,19 @@ omod TIMED-MINMAX is
  eq handlerDelay(client(2)) = 70000, 90000 .
 endom
 
-*** The parameter: all the subscriptions get the message at once...
-omod FANOUT-AT-ONCE is
- inc TIMED-DELAYS .
- eq fanoutDelay = 0 .
-endom
-*** ...or each one, up to 45 ms later (an example, it is not measured)
+*** The parameter: each subscription gets each message at once or 600 ms later,
+*** so they can come in any order. With Google Cloud, the longest that a message
+*** took to be delivered was 637 ms after the answer to its publisher
 omod FANOUT-SPREAD is
  inc TIMED-DELAYS .
- eq fanoutDelay = 0, 45 .
+
+ eq fanoutDelay = 0, 600 .
+endom
+*** ...or always at once. This takes runs away
+omod FANOUT-AT-ONCE is
+ inc TIMED-DELAYS .
+
+ eq fanoutDelay = 0 .
 endom
 
 *** The other parameter: how long Google's client waits until it extends the
@@ -405,10 +443,16 @@ endom
 *** longest wait...
 omod RENEW-LATE is
  inc TIMED-DELAYS .
- eq renewDelay(ED:NzNat) = (ED:NzNat * 9) quo 10 .
+
+ var  ED : NzNat .
+
+ eq renewDelay(ED) = (ED * 9) quo 10 .
 endom
 *** ...or that or a short one
 omod RENEW-SPREAD is
  inc TIMED-DELAYS .
- eq renewDelay(ED:NzNat) = ED:NzNat quo 10, (ED:NzNat * 9) quo 10 .
+
+ var  ED : NzNat .
+
+ eq renewDelay(ED) = ED quo 10, (ED * 9) quo 10 .
 endom

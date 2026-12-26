@@ -83,15 +83,20 @@ omod LTL-TIMED-TRACE-MONITOR is
   inc LTL-TRACE-MONITOR .
   pr NAT .
 
+  vars T now deadline d : Nat .
+  vars f g p : Formula .
+  var  Rest : MsgList .
+  var  TM : TMonitor .
+  var  S : Object .
+  vars m Ms : Msg .
+  vars M O : Oid .
+  var  a : Atom .
+
   *** ------------------------------------------------------------------ ***
   *** Time of a message.
   *** ------------------------------------------------------------------ ***
 
   op msgTime : Msg -> Nat .
-
-  var M O : Oid .
-  var S : Object .
-  var T : Nat .
 
   eq msgTime(spanStart(M, < O : Span | startTimeUnixNano : T >)) = T .
   eq msgTime(spanEnd(M, < O : Span | endTimeUnixNano : T >)) = T .
@@ -109,23 +114,18 @@ omod LTL-TIMED-TRACE-MONITOR is
   *** Evaluation of a state formula at the current message.
   op nowHolds : Msg Formula -> Bool .
 
-  var f g : Formula .
-  var a : Atom .
-
-  eq nowHolds(m:Msg, True) = true .
-  eq nowHolds(m:Msg, False) = false .
-  eq nowHolds(m:Msg, ~ f) = not nowHolds(m:Msg, f) .
-  eq nowHolds(m:Msg, f /\ g) = nowHolds(m:Msg, f) and nowHolds(m:Msg, g) .
-  eq nowHolds(m:Msg, f \/ g) = nowHolds(m:Msg, f) or nowHolds(m:Msg, g) .
-  eq nowHolds(m:Msg, a) = a holds m:Msg .
+  eq nowHolds(m, True) = true .
+  eq nowHolds(m, False) = false .
+  eq nowHolds(m, ~ f) = not nowHolds(m, f) .
+  eq nowHolds(m, f /\ g) = nowHolds(m, f) and nowHolds(m, g) .
+  eq nowHolds(m, f \/ g) = nowHolds(m, f) or nowHolds(m, g) .
+  eq nowHolds(m, a) = a holds m .
 
   *** ------------------------------------------------------------------ ***
   *** Time-aware progression.
   *** ------------------------------------------------------------------ ***
 
   op tprogress : Nat Msg Formula -> Formula .
-
-  var m : Msg .  var now deadline d : Nat .  var p : Formula .
 
   eq tprogress(now, m, True) = True .
   eq tprogress(now, m, False) = False .
@@ -197,9 +197,6 @@ omod LTL-TIMED-TRACE-MONITOR is
 
   op trun : MsgList TMonitor -> TMonitor .
 
-  var Ms : Msg .
-  var Rest : MsgList .
-  var TM : TMonitor .
   eq trun(mt, TM) = TM .
   eq trun(Ms ;; Rest, TM) = trun(Rest, tconsume(Ms, TM)) .
 endom

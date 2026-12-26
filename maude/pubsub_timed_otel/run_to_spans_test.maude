@@ -1,0 +1,82 @@
+*** Runs of the timed model, their spans and what the monitor says.
+***
+*** The model checker looks for a run in which `goal` holds. "violated" means
+*** that the message is processed twice; "undecided", that nothing breaks the
+*** property up to now, because the trace is still open.
+load run_to_spans.maude
+
+omod RUN-TO-SPANS-TEST is
+ inc SPAN-PROPS .
+
+ sort Shown .
+
+ *** What the test shows: the outcome of each span, in the order in which they
+ *** end, and the verdict
+ op _:_ : String Verdict -> Shown [ctor] .
+
+ vars F F' : Formula .
+ var  Sys : System .
+ var  Sp : Object .
+ var  O : String .
+ var  TR : Trace .
+ vars S M : Oid .
+ var  I : MsgId .
+
+ *** A run in which F holds; its trace for a message in a subscription
+ op runTo : System Formula -> ModelCheckResult .
+ eq runTo(Sys, F) = modelCheck(Sys, ~ F) .
+
+ op spans : System Formula MsgId Oid -> Trace .
+ eq spans(Sys, F, I, S) = trace(spanMonitor, I, S, changes(runTo(Sys, F))) .
+
+ op test : System Formula MsgId Oid -> Shown .
+ eq test(Sys, F, I, S) = shown(spans(Sys, F, I, S)) .
+
+ op shown : Trace -> Shown .
+ eq shown(TR) = outcomes(TR) : verdict(run(TR, init(noReprocessing))) .
+
+ op outcomes : Trace -> String .
+ eq outcomes(mt) = "" .
+ eq outcomes(spanStart(M, Sp) ;; TR) = outcomes(TR) .
+ eq outcomes(spanEnd(M, Sp) ;; TR) = attributeForKey("rele.outcome", Sp) + " " + outcomes(TR) .
+
+ *** The scenario "one message after another": A happens and then B
+ op _then_ : Formula Formula -> Formula .
+ eq F then F' = <> (F /\ <> F') .
+endom
+
+*** 1. A worker is stopped and starts again: "a" is processed twice
+*** Expected: "processed processed " : violated
+red test(stopped(1), <> someDuplicate, 'a, subscription(0)) .
+
+*** 2. A worker is killed while it handles "a": that delivery gives no span
+*** Expected: "processed " : undecided
+red test(killed(1), log(client(0), interrupted(a)) then log(client(0), processed(a)), 'a, subscription(0)) .
+
+*** 3. The handler fails once, with "c" running at the same time
+*** Expected: "failed processed " : undecided
+red test(small(1, 0, nothing), log(client(0), failed(a)) then log(client(0), processed(a)), 'a, subscription(0)) .
+*** Expected: "processed " : undecided
+red test(small(1, 0, nothing), log(client(0), failed(a)) then log(client(0), processed(a)), 'c, subscription(0)) .
+
+*** 4. Without faults, the five messages
+*** Expected: processed, unrecoverable, processed, undecodable (it is not JSON)
+red test(init, <> everythingHandled, 'a, subscription(0)) .
+red test(init, <> everythingHandled, 'b, subscription(0)) .
+red test(init, <> everythingHandled, 'c, subscription(0)) .
+red test(init, <> everythingHandled, 'd, subscription(0)) .
+*** Expected: "filtered " : undecided
+red test(init, <> everythingHandled, 'e, subscription(1)) .
+
+*** 5. Two workers in the same subscription. Each one processes "a" once: no
+*** client sees a duplicate, the trace of the message does
+*** Expected: "processed processed " : violated
+red test(twoWorkers(0, 0, to process(0) from system : sigterm), <> byBothWorkers(a), 'a, subscription(0)) .
+
+*** 6. A message that is not UTF-8 ends the process
+*** Expected: "escaped " : undecided
+red test(poisonSame(0), <> processDown, 'p, subscription(0)) .
+
+*** 7. An exception in a hook after the ACK: the message was processed
+*** Expected: "processed " : undecided
+red test(middlewares(smallPubs, hookRaises(postSuccess), noMiddleware, 0), <> processDown, 'a, subscription(0)) .

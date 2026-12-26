@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 900" font-family="Helvetica, Arial, sans-serif" fill="#111">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>
+<rect width="1500" height="900" fill="#fff"/>
+<text x="40" y="50" font-size="28" font-weight="bold" text-anchor="start">Checks that the model passes before a change is accepted</text>
+<rect x="40" y="130" width="330" height="150" rx="6" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="58" y="162" font-size="21" font-weight="bold" text-anchor="start">Model</text>
+<text x="58" y="190" font-size="17" font-weight="normal" text-anchor="start" font-family="Menlo, DejaVu Sans Mono, monospace">RULES-MIN</text>
+<text x="58" y="219" font-size="18" font-weight="normal" text-anchor="start">One module with everything</text>
+<text x="58" y="245" font-size="18" font-weight="normal" text-anchor="start">as rules: 100, and a stopwatch</text>
+<rect x="40" y="430" width="330" height="165" rx="6" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="58" y="462" font-size="21" font-weight="bold" text-anchor="start">Scenarios</text>
+<text x="58" y="490" font-size="17" font-weight="normal" text-anchor="start" font-family="Menlo, DejaVu Sans Mono, monospace">SCENARIOS</text>
+<text x="58" y="519" font-size="18" font-weight="normal" text-anchor="start">46 small ones, and 5 where an</text>
+<text x="58" y="545" font-size="18" font-weight="normal" text-anchor="start">answer comes late. All their</text>
+<text x="58" y="571" font-size="18" font-weight="normal" text-anchor="start">states are explored</text>
+<rect x="40" y="690" width="330" height="150" rx="6" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="58" y="722" font-size="21" font-weight="bold" text-anchor="start">Invariants</text>
+<text x="58" y="750" font-size="17" font-weight="normal" text-anchor="start" font-family="Menlo, DejaVu Sans Mono, monospace">INVARIANTS</text>
+<text x="58" y="779" font-size="18" font-weight="normal" text-anchor="start">18, true in every state</text>
+<rect x="520" y="110" width="480" height="180" rx="6" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="538" y="142" font-size="21" font-weight="bold" text-anchor="start">1. What triggers each rule</text>
+<text x="538" y="170" font-size="17" font-weight="normal" text-anchor="start" font-family="Menlo, DejaVu Sans Mono, monospace">notTriggered, selfTriggered</text>
+<text x="538" y="199" font-size="18" font-weight="normal" text-anchor="start">Reads the left side of the rule:</text>
+<text x="538" y="225" font-size="18" font-weight="normal" text-anchor="start">one object, and one message that arrives</text>
+<text x="538" y="251" font-size="18" font-weight="normal" text-anchor="start">or one of its timers that expires</text>
+<rect x="520" y="370" width="480" height="180" rx="6" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="538" y="402" font-size="21" font-weight="bold" text-anchor="start">2. Where each rule can be applied</text>
+<text x="538" y="430" font-size="17" font-weight="normal" text-anchor="start" font-family="Menlo, DejaVu Sans Mono, monospace">uses, usedIn</text>
+<text x="538" y="459" font-size="18" font-weight="normal" text-anchor="start">Looks for a state that matches the left</text>
+<text x="538" y="485" font-size="18" font-weight="normal" text-anchor="start">side of the rule and its condition</text>
+<rect x="520" y="630" width="480" height="210" rx="6" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="538" y="662" font-size="21" font-weight="bold" text-anchor="start">3. What is always true</text>
+<text x="538" y="690" font-size="17" font-weight="normal" text-anchor="start" font-family="Menlo, DejaVu Sans Mono, monospace">violations</text>
+<text x="538" y="719" font-size="18" font-weight="normal" text-anchor="start">Looks for a state that breaks an</text>
+<text x="538" y="745" font-size="18" font-weight="normal" text-anchor="start">invariant, and for one where time stops</text>
+<text x="538" y="771" font-size="18" font-weight="normal" text-anchor="start">because no rule takes a message or timer</text>
+<rect x="1130" y="110" width="330" height="180" rx="6" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="1148" y="142" font-size="21" font-weight="bold" text-anchor="start">Result</text>
+<text x="1148" y="170" font-size="18" font-weight="normal" text-anchor="start">Rules without exactly one</text>
+<text x="1148" y="196" font-size="18" font-weight="normal" text-anchor="start">trigger and one object.</text>
+<text x="1148" y="222" font-size="18" font-weight="normal" text-anchor="start">Expected: tick and network</text>
+<rect x="1130" y="370" width="330" height="180" rx="6" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="1148" y="402" font-size="21" font-weight="bold" text-anchor="start">Result</text>
+<text x="1148" y="430" font-size="18" font-weight="normal" text-anchor="start">First scenario of each rule,</text>
+<text x="1148" y="456" font-size="18" font-weight="normal" text-anchor="start">or isUnused.</text>
+<text x="1148" y="482" font-size="18" font-weight="normal" text-anchor="start">Expected: all, except two that</text>
+<text x="1148" y="508" font-size="18" font-weight="normal" text-anchor="start">need answers after the timeout</text>
+<rect x="1130" y="630" width="330" height="210" rx="6" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="1148" y="662" font-size="21" font-weight="bold" text-anchor="start">Result</text>
+<text x="1148" y="690" font-size="18" font-weight="normal" text-anchor="start">Scenario and what it breaks.</text>
+<text x="1148" y="716" font-size="18" font-weight="normal" text-anchor="start">Expected: none</text>
+<path d="M370 180H518" fill="none" stroke="#111" stroke-width="2" marker-end="url(#a)"/>
+<path d="M370 230H445V430H518" fill="none" stroke="#111" stroke-width="2" marker-end="url(#a)"/>
+<path d="M445 430V690H518" fill="none" stroke="#111" stroke-width="2" marker-end="url(#a)"/>
+<path d="M370 500H518" fill="none" stroke="#111" stroke-width="2" marker-end="url(#a)"/>
+<path d="M370 530H410V730H518" fill="none" stroke="#111" stroke-width="2" marker-end="url(#a)"/>
+<path d="M370 785H518" fill="none" stroke="#111" stroke-width="2" marker-end="url(#a)"/>
+<path d="M1000 200H1128" fill="none" stroke="#111" stroke-width="2" marker-end="url(#a)"/>
+<path d="M1000 460H1128" fill="none" stroke="#111" stroke-width="2" marker-end="url(#a)"/>
+<path d="M1000 735H1128" fill="none" stroke="#111" stroke-width="2" marker-end="url(#a)"/>
+</svg>

@@ -1,7 +1,11 @@
 # Coherent reduction of the timed model
 
-An informal argument for each equation of `pubsub_timed_reduced.maude`, plus
-state by state checks. It is not a proof yet.
+Why each equation of `pubsub_timed_reduced.maude` is correct, and what has been
+checked. The critical pairs of the equations have been computed in Maude and all
+of them close, with the hypotheses and invariants below. The invariants, and that
+the equations terminate, are proved on paper. That proof and the program that
+computes the critical pairs are not in this repository. A second check, with
+another program, found no failure (see Checks).
 
 Criterion: a rule of `TIMED-NETWORK` or `TIMED-INTERNAL` becomes an equation
 only if properties cannot see it and it is coherent with all the rules that
@@ -30,6 +34,15 @@ remain.
    `design_decisions.md`.
 6. **Giving up when a call fails**, not after the next wait. See section 10 of
    `design_decisions.md`.
+7. **No order of delivery.** `deliver` takes any available message, and a message
+   can take a time from the topic to each subscription. See section 8 of
+   `design_decisions.md`.
+8. **The subscription gives the credits back**, in rules that were already rules
+   or that changed the backlog. See section 16 of `design_decisions.md`.
+9. **No object sends a message to itself.** What waits, or is in course, is a
+   timer. See section 1 of `design_decisions.md`.
+10. **The answers to a process that has ended are lost** with its connection. See
+    section 18 of `design_decisions.md`.
 
 ## Rules that become equations
 
@@ -38,15 +51,12 @@ remain.
 | `publish`, `publish-blocking`, `published-all` | Only one thing can happen to a publisher at a time: it has one timer `nextPub`, or it waits |
 | `nobody-waits-*` | Each message is published once, so a result that nobody waits for is never waited for again |
 | `send`, `call`, `total-timeout` | Only one thing can happen to a call at a time; for the total time, `0` and `inf` both count as over. Needs H2 |
-| `call-timeout`, if all the waits end before the total time | Then `give-up-timeout` cannot be applied. What is left of the total time is the same until time advances |
-| `accepted`, `late-accepted`, `late-refused` | The first answer removes the call, and the others find none, in any order |
-| `setup`, `ready`, `no-topic-yet`, `topic-created`, `setup-raises` | The client only passes the message on |
+| `call-timeout`, if there is one possible wait and it ends before the total time | Then there is nothing to choose and `give-up-timeout` cannot be applied. What is left of the total time is the same until time advances |
+| `accepted`, `late-accepted`, `late-refused` | Only the answer to the call in course counts (`answersCall`), and there is one at most. The others change nothing. Needs H2 |
+| `setup`, `ready`, `no-topic-yet`, `topic-created`, `setup-raises` | The client only passes the message on, with the number of the connection |
 | `topic-found`, `topic-exists`, `already-exists` | A topic or a subscription that exists never disappears, whatever the other workers do. `topic-found` only passes the message on |
 | `update-nothing` | It changes nothing, whatever the other workers do |
-| `late-credit` | The stream is gone, and a new openStream comes at least a restart later |
 | `late-ack`, `late-nack`, if `onlyOnce` | The delivery is identified by its count, which does not come back |
-| `extend`, if `inAnyOrder`: `onlyOnce` for all its deliveries, and none of their leases ends in this instant | It only changes timers above 0. An ack, a NACK or the end of the retention removes them, before or after |
-| `done-late`, `late-renew`, before the seventh delivery | As above |
 | `nack`, if `onlyOnce` | It only sets the timer to 0. An ack of the same delivery cannot come: the client sends one of the two. No extension of it comes later (H4) |
 | Sending, with one possible delay | There is nothing to choose |
 | Arrival of what cannot be lost | Nothing competes with it: without the loss, there is only one thing to do |
@@ -58,44 +68,87 @@ not cut at 8), or the message is not in the backlog.
 
 | Rule | What competes with it in the same instant |
 |---|---|
-| `open-stream`, `close-stream`, `credit`, `deliver`, `nothing-to-deliver` | Each other, and a new publication |
+| `open-stream`, `close-stream`, `deliver` | Each other, a new publication, and whatever gives a credit back |
+| `ack`, `not-retained` | `backoff`, `no-backoff` and `forward`; besides, they give a credit back or not, depending on whether the stream has been closed |
+| Sending, with two possible delays, such as those from the topic to a subscription | Each delay |
 | `fanout`, `no-topic`, `attach` | Each other: a message and a new subscription |
 | `create` | Two workers can create the subscription with different settings |
 | `topic-missing`, `create-topic` | Each other: another worker can create the topic in the same instant |
-| `next-setup`, `late-ready`, `next-step`, `late-next-step` | A signal |
-| `call-timeout`, if some wait ends in time and some does not | `give-up-timeout` |
+| `next-setup`, `next-step`, `late-answer` | A signal |
+| `call-timeout`, otherwise | Each possible wait that ends in time, and `give-up-timeout` if some does not |
 | `backoff`, `no-backoff`, `forward` | An ack or an extension of the same delivery, and each other: near the last delivery, `forward` or one of the other two |
-| `extend`, if the lease of one of its deliveries ends in this instant | `backoff`, `no-backoff`, `forward` |
-| `extend`, `nack`, `late-*`, `done-late`, if not `onlyOnce` | A later delivery with the same count |
-| `renew`, `renew-nothing` | `done` or a delivery of the same instant: they change what the client holds. Besides, `extendsFor` sees them |
+| `extend` | Another `extend` of the same delivery, for a different time: the last one counts. Also `backoff`, `no-backoff` and `forward`, if the lease ends in this instant |
+| `nack`, `late-ack`, `late-nack`, if not `onlyOnce` | A later delivery with the same count |
+| `renew` | `done` or a delivery of the same instant: they change what the client holds. Besides, `extendsFor` sees it |
+
+`extend` was an equation in a previous version, when nothing else happened to the
+lease in that instant. That is not coherent: with two extensions at once,
+`[] ~ someDuplicate` was true in the reduction and false with rules. The scenario
+is `twoSlow` in `coincidences.maude`.
 
 A delayed message that will have no effect does not disappear before its time.
 That would change the ticks, so it would not be coherent.
 
 ## Hypotheses
 
-- **H1.** Well-formed scenarios: one object `net`; topics only list
-  subscriptions, without repetition; each message is published once.
-- **H2.** Longest publish delay plus longest answer delay is less than
-  `callTimeout` (60 s), so an answer never comes at the instant of the timeout.
-- **H3.** openStream, closeStream, open and opened take 0 ms, and a restart
+They are read from the initial state and from the delays, without exploring any
+state. The proof uses all of them.
+
+- **H1.** The scenario is well formed. In its initial state:
+  - different objects have different identifiers, and there is one object `net`.
+    None is of the form `X via K`, which is only for messages;
+  - each message is published once, to a topic, and no two have the same
+    identifier, nor that of a copy;
+  - the only messages are signals from `system` to a process: `sigterm`,
+    `sigkill`, `offline` and `setupFailed`;
+  - nothing is in course: Google's publishers have no calls, the backlogs are
+    empty and the clients run nothing. The only timers are `nextPub`,
+    `delivering`, `renewing` and that of each process;
+  - a stream is of a client of that subscription, and each client has one stream at
+    most. With two, `giveBack` could return a credit to either of them. No rule
+    breaks this later; that uses H3;
+  - each client is of one process only;
+  - each subscription that exists is in the list of one topic at most, once. If it
+    does not exist, it is in none;
+  - a dead letter topic is a topic, and its subscriptions have no dead letter
+    topic of their own.
+- **H2.** The answer to a call to publish never comes in the same instant as the
+  timeout of that call (`callTimeout`, 60 s). It may come before or after. It is
+  enough that the longest publish delay plus the longest answer delay is less than
+  60 s; with the usual delays it is 100 ms at most. It is necessary: with an answer
+  after exactly 60 s, `<> twoCopies(client(0), 'a)` in `onePub(false, 0, nothing)`
+  is false with rules and true in the reduction.
+- **H3.** openStream, closeStream, open, opened and escaped take 0 ms, and a restart
   takes more than 0 ms.
 - **H4.** `extend` takes 0 ms, and `ack` and `nack` more than 0. So an extension
   never comes after the ack or the NACK that its client sent later. `nack` needs
   it, in the rules too: an extension that came after a NACK in the same instant
-  would set the timer again, and the NACK would be lost. Checked state by state
-  in six scenarios where the NACK comes when it is time to extend. If extensions
-  take a time some day, `extendAll` must not change a timer that is at 0.
-- **H5.** `connected` takes less than a restart, so one of a previous start never
-  comes while the process checks its connection again.
+  would set the timer again, and the NACK would be lost. If extensions take a time
+  some day, `extendAll` must not change a timer that is at 0.
+- **H5.** The set of possible values of each delay is finite and not empty. It is so in
+  all the modules.
 
-## To do in the proof
+## Invariants
 
-- Invariants: one stream at most for each client; one closeStream for each
-  openStream; what is known of the calls of the Google publisher.
-- Termination: weights for the messages of the publishers and of the creation
-  of subscriptions.
-- Local coherence, case by case, for the rows of the first table.
+| Name | What it says |
+|---|---|
+| I1 | A subscription has at most one entry for each message, with one timer if it is leased or waiting and none if it is available |
+| I5 | What is about a delivery comes after it, and the delivery is not repeated |
+| I8 | A message does not enter a subscription twice |
+| P1 | Google's publisher has at most one call for each message, with the timer of the call or that of the next one, not both |
+| P2 | An answer comes after its copy is published, and there is only one |
+| A1 | Of each delivery, the client sends an ACK or a NACK, not both |
+
+I5, A1 and H4 are only needed, and only claimed, before the seventh delivery or
+with a dead letter topic (`onlyOnce`).
+
+## Limits
+
+- The proof is on paper. The program that computes the critical pairs was written for
+  this model, and it is not proved correct.
+- That the equations that the model already had terminate and are confluent is
+  assumed.
+- `REDUCED-LATE-*` is not covered.
 
 ## Checks
 
@@ -105,4 +158,24 @@ of its successors in the reduction. `coincidences.maude` has scenarios where
 several things happen in the same instant.
 
 The results are in `results.txt`: no violation. A scenario marked `partial` was
-not explored completely, so there it is only evidence.
+not explored completely, so there it is only evidence. These checks did not find
+that `extend` was not coherent; the critical pairs did.
+
+**Critical pairs**, of the 27 rules, or cases of a rule, that become equations: 196
+with each other and 309 with the rules that remain. All close: 342 by themselves,
+34 because their conditions are incompatible, and 129 with the hypotheses and
+invariants above. H1, except the two conditions below, was evaluated in 111
+initial states of the scenarios, and the invariants in 40 scenarios (24 explored
+completely): no failure. The other two conditions of H1, one stream at most and one
+process for each client, were evaluated apart, in the 136
+different initial states of the scenarios of `results.txt` and of
+`../pubsub_timed_checks`: no failure.
+
+**A second check**, with a program that does not use the one of the critical pairs. It
+writes the 27 equations as rules again, and looks in each state that applying one of
+them does not change the normal form, that any other step gives a successor in the
+reduction, that time does not advance while one of them can be applied, and that the
+invariants hold. In 476 random scenarios, with many things in the same instant, there
+was no failure. 142 were explored completely; in the others it is only evidence. It
+does not cover `REDUCED-LATE-*`, nor that the equations that the model already had
+terminate and are confluent.

@@ -12,15 +12,15 @@
 )
 
 load model-checker.maude .
-load /home/juanrh/git/Linoleum/maude/linoleum/trace.maude .
+load trace.maude .
 load ltl_trace_monitor.maude .
 load ltl_timed_trace_monitor.maude .
 
 mod LTL-TIMED-TRACE-MONITOR-EXAMPLES is
   pr LTL-TIMED-TRACE-MONITOR .
 
-  var S : String .
   vars T0 T1 D : Nat .
+  var  S : String .
 
   *** message builders that set the span time fields
   ops timedStart timedEnd : String Nat -> Msg .

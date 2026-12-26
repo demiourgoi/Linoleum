@@ -1,0 +1,824 @@
+*** Probabilistic runs of the timed model of Pub/Sub and Relé, for statistical
+*** model checking.
+***
+*** The 100 rules of ../pubsub_timed/pubsub_timed.maude are used as they are.
+*** This file adds what they leave open: which one goes first when several can
+*** be applied at once, the probability of each choice, and the distribution of
+*** each delay. The result is always one possible next step.
+***
+*** Theory: the timed P transformation of Meseguer and Ölveczky (WRLA 2026),
+*** extended to timers at 0. The order between simultaneous events is fixed
+*** here; the extension proves that it does not change the probabilities.
+***
+*** Times are natural numbers of nanoseconds, so that a random delay stands for
+*** a continuous one: that two of them agree is practically impossible.
+***
+*** Diagram: diagrams/probabilistic_run.png. The modules follow its order.
+
+load ../pubsub_timed/pubsub_timed.maude
+
+***********************************
+*** The model, with free delays ***
+***********************************
+
+*** Each delay that the model takes from a finite set is toSample, a mark that
+*** NEW-VALUES replaces with a random value
+omod PROBABILISTIC-MODEL is
+ inc TIMED-NETWORK .
+ inc TIMED-INTERNAL .
+ inc TIMED-PUBSUB .
+ *** Only so that the names of the messages have the same sort here and in the
+ *** modules below, that use the metalevel
+ pr META-TERM * (op none to noDecls) .
+
+ var  DS : Deliveries .
+ var  SC : SubConfig .
+ var  SP : SetupStep .
+ var  D : Delivery .
+ vars K P : NzNat .
+ vars S X Y : Oid .
+ var  C : Content .
+ var  PM : PubMsg .
+ var  M : Msg .
+
+ eq values(M) = if byNetwork(M) then toSample else 0 fi .
+ eq handlerDelay(X) = toSample .
+ eq dispatchDelay = toSample .
+ eq connectDelay = toSample .
+ eq checkDelay = toSample .
+ eq restartDelay = toSample .
+ eq renewDelay(K) = toSample .
+ *** One value that always ends before the 600 s and another one that never
+ *** does: to try again and to give up are both possible, and CHOICES says
+ *** with which probability
+ eq retryDelay(K) = 0, toSample .
+
+ op toSample : -> NzNat .
+ eq toSample = 10 ^ 30 .
+
+ *** Messages that go through the network. The others take 0: they are inside
+ *** the worker, inside the publisher or inside Google
+ op byNetwork : Msg -> Bool .
+ eq byNetwork(to X from Y : publish(PM)) = true .
+ eq byNetwork(to X from Y : accepted(PM)) = true .
+ eq byNetwork(to X from Y : refused(PM)) = true .
+ eq byNetwork(to X from Y : createSubscription(S, SC, SP)) = true .
+ eq byNetwork(to X from Y : createTopic) = true .
+ eq byNetwork(to X from Y : deliver(D)) = true .
+ eq byNetwork(to X from Y : ack(D)) = true .
+ eq byNetwork(to X from Y : nack(D)) = true .
+ eq byNetwork(to X from Y : extend(DS, P)) = true .
+ eq byNetwork(to X from Y : closeStream) = true .
+ eq byNetwork(M) = isSignal(M) [owise] .
+
+ op isSignal : Msg -> Bool .
+ eq isSignal(to X from system : C) = true .
+ eq isSignal(M) = false [owise] .
+endom
+
+*** The model has five settings of the clients in milliseconds, and rounds up
+*** to seconds in another equation. Here they are written in nanoseconds
+fmod NANOSECONDS is
+ pr META-LEVEL * (sort Hook to MetaHook, op none to noDecls,
+                  op __ : NatList NatList -> NatList to _next_) .
+ pr RAT .
+
+ var  SB : SubsortDeclSet .
+ var  EQS : EquationSet .
+ var  NTL : NeTermList .
+ var  IL : ImportList .
+ var  MB : MembAxSet .
+ var  OD : OpDeclSet .
+ var  EQ : Equation .
+ var  TL : TermList .
+ var  AS : AttrSet .
+ var  RS : RuleSet .
+ var  SS : SortSet .
+ vars T T' : Term .
+ var  H : Header .
+ var  N : Nat .
+ var  Q : Qid .
+ var  R : Rat .
+
+ op ms : Rat -> Nat .
+ eq ms(R) = floor(R * 1000000) .
+
+ op sec : Rat -> Nat .
+ eq sec(R) = floor(R * 1000000000) .
+
+ op inNanoseconds : EquationSet -> EquationSet .
+ eq inNanoseconds(noDecls) = noDecls .
+ eq inNanoseconds(eq T = T' [AS] . EQS)
+  = if hasTime(T) then eq T = scaled(T') [AS] . else eq T = T' [AS] . fi inNanoseconds(EQS) .
+ eq inNanoseconds(EQ EQS) = EQ inNanoseconds(EQS) [owise] .
+
+ op hasTime : Term -> Bool .
+ eq hasTime('learnt['doAck.Reply, NTL]) = true .
+ eq hasTime(T) = T == 'callTimeout.NzNat or T == 'totalTimeout.NzNat or T == 'streamDeadline.NzNat
+                 or T == 'minExtension.NzNat or T == 'maxExtension.NzNat [owise] .
+
+ op scaled : Term -> Term .
+ eq scaled(Q['0.Zero]) = upTerm(nanoseconds(downTerm(Q['0.Zero], 0))) .
+ eq scaled(Q[TL]) = Q[scaledAll(TL)] [owise] .
+ eq scaled(T) = T [owise] .
+
+ op scaledAll : TermList -> TermList .
+ eq scaledAll(empty) = empty .
+ eq scaledAll((T, TL)) = scaled(T), scaledAll(TL) .
+
+ *** 999, used to round up to seconds, is one unit less than a second
+ op nanoseconds : Nat -> Nat .
+ eq nanoseconds(N) = if N rem 1000 == 999 then sd(ms(s N), 1) else ms(N) fi .
+
+ op MODEL : -> Module [memo] .
+ eq MODEL = withEquations(upModule('PROBABILISTIC-MODEL, true)) .
+
+ op withEquations : Module -> Module .
+ eq withEquations(mod H is IL sorts SS . SB OD MB EQS RS endm)
+  = mod H is IL sorts SS . SB OD MB inNanoseconds(EQS) RS endm .
+endfm
+
+**********************
+*** Random numbers ***
+**********************
+
+fmod DISTRIBUTIONS is
+ pr RANDOM .
+ pr RAT .
+
+ sort Distribution .
+
+ *** uniform(A, B): any value after A and until B. medians(A, B, C): minimum,
+ *** median and maximum; half of the probability is uniform below the median,
+ *** and half above
+ op uniform : Nat Nat -> Distribution [ctor] .
+ op medians : Nat Nat Nat -> Distribution [ctor] .
+
+ var  D : Distribution .
+ vars A B C N U : Nat .
+
+ *** The N-th random number: a natural number below randomLimit. random of
+ *** Maude gives 32 bits, and it is only fast if it is asked in order
+ op randomLimit : -> NzNat .
+ eq randomLimit = 2 ^ 64 .
+
+ op rand : Nat -> Nat .
+ eq rand(N) = join(random(2 * N), random(2 * N + 1)) .
+
+ op join : Nat Nat -> Nat .
+ eq join(A, B) = A * 2 ^ 32 + B .
+
+ op sample : Distribution Nat -> Nat .
+ eq sample(D, N) = value(D, rand(N)) .
+
+ *** The value for a random number U
+ op value : Distribution Nat -> Nat .
+ eq value(uniform(A, B), U) = if A == B then A else A + s ((U * sd(B, A)) quo randomLimit) fi .
+ eq value(medians(A, B, C), U)
+  = if 2 * U < randomLimit then value(uniform(A, B), 2 * U)
+    else value(uniform(B, C), sd(2 * U, randomLimit)) fi .
+endfm
+
+*****************************************
+*** What each scenario has to define  ***
+*****************************************
+
+omod SCENARIO is
+ inc PROBABILISTIC-MODEL .
+ pr NANOSECONDS .
+ pr DISTRIBUTIONS .
+
+ *** State at the start, and time limit of a run
+ op initial : -> System .
+ op timeLimit : -> NzNat .
+ *** Duration of the handler of a client, and when a signal comes
+ op handlerTime : Oid -> Distribution .
+ op signalTime : Msg -> Distribution .
+ *** Probability that a handler raises a transient exception, if it can, and
+ *** that a message is lost, if it can
+ op failure : Oid PubMsg -> Rat .
+ op loss : Msg -> Rat .
+endom
+
+***************************
+*** Pick one trigger    ***
+***************************
+
+omod TRIGGERS is
+ inc SCENARIO .
+
+ sorts Trigger Triggers .
+ subsort Trigger < Triggers .
+ sort Split .
+
+ *** What is at 0: a sending task, a message on its way, a message that has
+ *** arrived, or a timer of an object
+ op sending : MsgList -> Trigger [ctor] .
+ ops arriving arrived : Msg -> Trigger [ctor] .
+ op expired : Oid TimerData -> Trigger [ctor] .
+ op noTrigger : -> Triggers [ctor] .
+ op _;_ : Triggers Triggers -> Triggers [ctor assoc id: noTrigger] .
+
+ *** The part of the state that a trigger can change: itself and the object
+ *** that gets the message or has the timer; for the arrival of a message, the
+ *** network, that may lose it. And the rest
+ op _&&_ : Configuration Configuration -> Split [ctor] .
+
+ var  CF : Configuration .
+ var  AS : AttributeSet .
+ var  TD : TimerData .
+ var  ML : MsgList .
+ vars X Y Z : Oid .
+ var  C : Content .
+ var  PM : PubMsg .
+ var  TS : Timers .
+ var  P : NzNat .
+ var  M : Msg .
+ var  N : Nat .
+ var  V : Cid .
+
+ *** All of them, always in the same order. Between the timers of a
+ *** subscription, two priorities: the end of the retention of a message goes
+ *** before the end of its lease, and the next delivery is the last one. The
+ *** module ORDER defines it
+ op triggers : Configuration -> Triggers .
+
+ op tasks : Configuration -> Triggers .
+ eq tasks([ML] CF) = sending(ML) ; tasks(CF) .
+ eq tasks(CF) = noTrigger [owise] .
+
+ op arrivals : Configuration -> Triggers .
+ eq arrivals(dly(M, 0) CF) = arriving(M) ; arrivals(CF) .
+ eq arrivals(CF) = noTrigger [owise] .
+
+ op messages : Configuration -> Triggers .
+ eq messages(M CF) = arrived(M) ; messages(CF) .
+ eq messages(CF) = noTrigger [owise] .
+
+ op timersOf : Nat Configuration -> Triggers .
+ eq timersOf(N, < X : Timed | timers : TS > CF) = atZero(N, X, TS) ; timersOf(N, CF) .
+ eq timersOf(N, CF) = noTrigger [owise] .
+
+ op atZero : Nat Oid Timers -> Triggers .
+ eq atZero(N, X, [0 ; P ; TD] TS)
+  = (if turn(TD) == N then expired(X, TD) else noTrigger fi) ; atZero(N, X, TS) .
+ eq atZero(N, X, TS) = noTrigger [owise] .
+
+ op turn : TimerData -> Nat .
+ eq turn(delivery(PM)) = 2 .
+ eq turn(delivering) = 3 .
+ eq turn(TD) = 1 [owise] .
+
+ op split : Trigger Configuration -> Split .
+ eq split(sending(ML), [ML] CF) = [ML] && CF .
+ eq split(arriving(M), dly(M, 0) < net : Network | > CF) = (dly(M, 0) < net : Network | >) && CF .
+ eq split(arriving(M), dly(M, 0) CF) = dly(M, 0) && CF [owise] .
+ ceq split(arrived(to Y from X : C), (to Y from X : C) < Z : V | AS > CF)
+   = ((to Y from X : C) < Z : V | AS >) && CF if Z == ownerOf(Y) .
+ eq split(expired(X, TD), < X : V | AS > CF) = < X : V | AS > && CF .
+
+ op ownerOf : Oid -> Oid .
+ eq ownerOf(X via N) = X .
+ eq ownerOf(X) = X [owise] .
+endom
+
+*** One fixed order
+omod ORDER is
+ inc TRIGGERS .
+
+ var  CF : Configuration .
+
+ eq triggers(CF)
+  = tasks(CF) ; arrivals(CF) ; messages(CF) ; timersOf(1, CF) ; timersOf(2, CF) ; timersOf(3, CF) .
+endom
+
+***************************
+*** Apply its rule      ***
+***************************
+
+*** The rules of the model that each trigger can apply
+omod RULES-OF-TRIGGERS is
+ inc TRIGGERS .
+
+ var  DS : Deliveries .
+ var  SC : SubConfig .
+ var  SP : SetupStep .
+ var  TD : TimerData .
+ var  D : Delivery .
+ var  ML : MsgList .
+ var  C : Content .
+ var  PM : PubMsg .
+ vars X Y : Oid .
+ var  P : NzNat .
+ var  K : Nat .
+ var  M : Msg .
+
+ op rulesFor : Trigger -> QidList .
+ eq rulesFor(sending(nil)) = 'sendNil .
+ eq rulesFor(sending(M ; ML)) = 'sendDelayed .
+ eq rulesFor(arriving(M)) = 'msgArrival 'msgLost .
+ eq rulesFor(arrived(to X from Y : C)) = forMessage(C) .
+ eq rulesFor(expired(X, TD)) = forTimer(TD) .
+
+ op forMessage : Content -> QidList .
+ *** Publisher
+ eq forMessage(succeeded(PM)) = 'confirmed 'nobody-waits-success .
+ eq forMessage(gaveUp(PM)) = 'publish-error 'nobody-waits-failure .
+ eq forMessage(send(X, PM)) = 'send .
+ eq forMessage(accepted(PM)) = 'accepted 'late-accepted .
+ eq forMessage(refused(PM)) = 'refused 'late-refused .
+ *** Topic and subscription
+ eq forMessage(publish(PM)) = 'fanout 'no-topic 'arrives 'arrives-retained 'backend-filtered .
+ eq forMessage(attach) = 'attach .
+ eq forMessage(createSubscription(X, SC, SP)) = 'topic-found 'topic-missing .
+ eq forMessage(createTopic) = 'create-topic 'topic-exists .
+ eq forMessage(updateOrCreate(SC, SP))
+  = 'create 'update 'update-nothing 'already-exists .
+ eq forMessage(openStream(K, P)) = 'open-stream .
+ eq forMessage(closeStream) = 'close-stream .
+ eq forMessage(ack(D)) = 'ack 'late-ack .
+ eq forMessage(nack(D)) = 'nack 'late-nack .
+ eq forMessage(extend(DS, P)) = 'extend .
+ *** Client
+ eq forMessage(setup(SP)) = 'setup .
+ eq forMessage(noTopic) = 'no-topic-yet .
+ eq forMessage(topicCreated) = 'topic-created .
+ eq forMessage(alreadyExists) = 'setup-raises .
+ eq forMessage(open) = 'open .
+ eq forMessage(deliver(D)) = 'run 'enqueue 'hold-only 'deliver-to-nobody .
+ eq forMessage(close) = 'close 'late-close .
+ eq forMessage(finish) = 'finish 'late-finish .
+ eq forMessage(kill) = 'kill .
+ *** Process. ready also goes from a subscription to its client
+ eq forMessage(ready) = 'ready 'next-setup 'consume 'late-answer .
+ eq forMessage(next(SP)) = 'next-step 'late-answer .
+ eq forMessage(setupFailed) = 'setup-failed 'setup-conflict 'late-setup-failed 'late-answer .
+ eq forMessage(opened) = 'client-opened 'all-opened .
+ eq forMessage(escaped) = 'escaped 'escaped-early 'late-escaped .
+ eq forMessage(offline)
+  = 'no-connection 'no-connection-opening 'no-connection-starting 'late-offline .
+ eq forMessage(sigterm) = 'stop 'stop-opening 'stop-starting 'stop-draining 'late-sigterm .
+ eq forMessage(sigkill) = 'killed 'late-sigkill .
+ eq forMessage(ended) = 'client-ended 'exit 'late-ended .
+
+ op forTimer : TimerData -> QidList .
+ *** Publisher
+ eq forTimer(nextPub) = 'publish 'publish-blocking 'pre-publish-raises 'published-all .
+ eq forTimer(waitingFor(PM, P)) = 'publish-timeout .
+ eq forTimer(oneCall(PM)) = 'call-timeout 'give-up-timeout .
+ eq forTimer(nextCall(PM)) = 'call .
+ eq forTimer(allCalls(PM)) = 'total-timeout .
+ *** Topic and subscription
+ eq forTimer(delivering) = 'deliver .
+ eq forTimer(delivery(PM)) = 'backoff 'no-backoff 'forward 'backoff-expired .
+ eq forTimer(retained(PM)) = 'not-retained .
+ *** Client
+ eq forTimer(handling(D)) = 'done 'done-next 'done-last .
+ eq forTimer(renewing) = 'renew .
+ eq forTimer(held(D)) = 'hold-expired .
+ *** Process
+ eq forTimer(checkingNet) = 'connected .
+ eq forTimer(looking) = 'crash .
+ eq forTimer(grace) = 'grace-expired .
+ eq forTimer(restarting) = 'restart .
+endom
+
+*** The ways to apply them, each one with its weight, and one at random
+omod CHOICES is
+ inc RULES-OF-TRIGGERS .
+
+ sorts Way Ways .
+ subsort Way < Ways .
+
+ *** Name of the rule, result and weight
+ op way : Qid Configuration Rat -> Way [ctor] .
+ op noWay : -> Ways [ctor] .
+ op _;_ : Ways Ways -> Ways [ctor assoc id: noWay] .
+
+ var  CF : Configuration .
+ var  SU : Substitution .
+ var  LK : LossKinds .
+ var  TD : TimerData .
+ var  CX : Context .
+ var  D : Delivery .
+ var  QL : QidList .
+ var  TI : TimeInf .
+ var  TR : Trigger .
+ var  PM : PubMsg .
+ var  TS : Timers .
+ vars R R' : Rat .
+ var  CA : Calls .
+ vars K N : Nat .
+ vars X Y : Oid .
+ var  P : NzNat .
+ var  TY : Type .
+ var  T : Term .
+ var  W : Ways .
+ var  L : Log .
+ var  M : Msg .
+ var  Q : Qid .
+
+ op ways : Trigger Configuration -> Ways .
+ eq ways(TR, CF) = waysOf(rulesFor(TR), TR, CF, 0) .
+
+ op waysOf : QidList Trigger Configuration Nat -> Ways .
+ eq waysOf(nil, TR, CF, N) = noWay .
+ eq waysOf(Q QL, TR, CF, N)
+  = addWay(metaXapply(MODEL, upTerm(CF), Q, whose(TR), 0, unbounded, N), Q QL, TR, CF, N) .
+
+ op addWay : Result4Tuple? QidList Trigger Configuration Nat -> Ways .
+ eq addWay(failure, Q QL, TR, CF, N) = waysOf(QL, TR, CF, 0) .
+ eq addWay({T, TY, SU, CX}, Q QL, TR, CF, N)
+  = way(Q, downTerm(T, none), weight(Q, TR, CF, SU)) ; waysOf(Q QL, TR, CF, s N) .
+
+ *** The message whose timer has expired
+ op whose : Trigger -> Substitution .
+ eq whose(expired(X, TD)) = whoseTimer(TD) .
+ eq whose(TR) = noDecls [owise] .
+
+ op whoseTimer : TimerData -> Substitution .
+ eq whoseTimer(handling(D)) = 'D:Delivery <- upTerm(D) .
+ eq whoseTimer(held(D)) = 'D:Delivery <- upTerm(D) .
+ eq whoseTimer(delivery(PM)) = 'PM:PubMsg <- upTerm(PM) .
+ eq whoseTimer(retained(PM)) = 'PM:PubMsg <- upTerm(PM) .
+ eq whoseTimer(oneCall(PM)) = 'PM:PubMsg <- upTerm(PM) .
+ eq whoseTimer(nextCall(PM)) = 'PM:PubMsg <- upTerm(PM) .
+ eq whoseTimer(allCalls(PM)) = 'PM:PubMsg <- upTerm(PM) .
+ eq whoseTimer(TD) = noDecls [owise] .
+
+ *** Weights. All the ways have the same one, except these
+ op weight : Qid Trigger Configuration Substitution -> Rat .
+ *** - The handler raises a transient exception, or not
+ ceq weight(Q, expired(X, handling(D)), CF, SU)
+   = if fails(SU) then failure(X, msgOf(D)) else 1 - failure(X, msgOf(D)) fi
+  if canFail(CF) .
+ *** - The message is lost, or not
+ eq weight('msgLost, arriving(M), CF, SU) = loss(M) .
+ eq weight('msgArrival, arriving(M), dly(M, 0) < net : Network | losses : s K, kinds : LK >, SU)
+  = if canBeLost(M, LK) then 1 - loss(M) else 1 fi .
+ *** - The wait before the next call to publish ends before the 600 s, or not
+ eq weight('call-timeout, expired(X, oneCall(PM)), CF, SU) = endsInTime(PM, CF) .
+ eq weight('give-up-timeout, expired(X, oneCall(PM)), CF, SU) = 1 - endsInTime(PM, CF) .
+ eq weight(Q, TR, CF, SU) = 1 [owise] .
+
+ op canFail : Configuration -> Bool .
+ eq canFail(< X : Client | errors : K >) = K > 0 .
+
+ op fails : Substitution -> Bool .
+ eq fails('L':Log <- T ; SU) = hasFailed(downTerm(T, noLog)) .
+
+ op hasFailed : Log -> Bool .
+ eq hasFailed(failed(PM) | L) = true .
+ eq hasFailed(L) = false [owise] .
+
+ op endsInTime : PubMsg Configuration -> Rat .
+ eq endsInTime(PM, < X : PublisherClient | calls : CA call(Y, PM, N), timers : TS [TI ; P ; allCalls(PM)] >)
+  = if TI == inf then 0 else min(1, TI / maxRetry(N)) fi .
+
+ *** google-api-core: 0.1 s, four times more after each call, 60 s at most
+ op maxRetry : Nat -> NzNat .
+ eq maxRetry(s N) = min(sec(60), ms(100) * 4 ^ N) .
+
+ *** One of them at random, with a probability proportional to its weight
+ op total : Ways -> Rat .
+ eq total(noWay) = 0 .
+ eq total(way(Q, CF, R) ; W) = R + total(W) .
+
+ op choose : Ways Nat -> Way .
+ eq choose(W, N) = at(W, total(W) * (rand(N) / randomLimit)) .
+
+ op at : Ways Rat -> Way .
+ eq at(way(Q, CF, R) ; W, R')
+  = if R' < R or W == noWay then way(Q, CF, R) else at(W, R' - R) fi .
+endom
+
+*******************************
+*** New delays and timers   ***
+*******************************
+
+omod NEW-VALUES is
+ inc CHOICES .
+
+ vars ED Max Min P : NzNat .
+ var  CF : Configuration .
+ var  DS : Deliveries .
+ vars B B' : Backlog .
+ var  SC : SubConfig .
+ var  SP : SetupStep .
+ var  TD : TimerData .
+ var  SE : Settings .
+ var  D : Delivery .
+ var  TR : Trigger .
+ vars S X Y : Oid .
+ var  C : Content .
+ var  PM : PubMsg .
+ var  TS : Timers .
+ var  CA : Calls .
+ vars K N : Nat .
+ var  M : Msg .
+ var  R : Rat .
+
+ *** Messages, by kind
+ op delayOf : Msg -> Distribution .
+ eq delayOf(to X from topic(N) : publish(PM)) = fanoutTime .
+ eq delayOf(to X from google(N) : publish(PM)) = publishTime .
+ eq delayOf(to X from subscription(N) : publish(PM)) = publishTime .
+ eq delayOf(to X from Y : accepted(PM)) = publishTime .
+ eq delayOf(to X from Y : refused(PM)) = publishTime .
+ eq delayOf(to X from Y : deliver(D)) = publishTime .
+ eq delayOf(to X from Y : ack(D)) = confirmTime .
+ eq delayOf(to X from Y : nack(D)) = confirmTime .
+ eq delayOf(to X from Y : extend(DS, P)) = confirmTime .
+ eq delayOf(to X from Y : closeStream) = confirmTime .
+ eq delayOf(to X from Y : createSubscription(S, SC, SP)) = setupTime .
+ eq delayOf(to X from Y : createTopic) = setupTime .
+ eq delayOf(to X from system : C) = signalTime(to X from system : C) .
+
+ op publishTime : -> Distribution .
+ eq publishTime = medians(ms(8), ms(37/2), ms(35)) .
+
+ op confirmTime : -> Distribution .
+ eq confirmTime = medians(ms(11/2), ms(27/2), ms(23)) .
+
+ op fanoutTime : -> Distribution .
+ eq fanoutTime = medians(0, ms(1), ms(640)) .
+
+ op setupTime : -> Distribution .
+ eq setupTime = uniform(ms(50), ms(500)) .
+
+ *** Timers, by what they wait for
+ op waitOf : TimerData Object -> Distribution .
+ eq waitOf(handling(D), < X : Client | settings : SE >)
+  = if callsHandler(msgOf(D), SE) then handlerTime(X) else uniform(ms(1), ms(5)) fi .
+ eq waitOf(renewing, < X : Client | extension : ED >) = uniform(ms(10), (ED * 9) quo 10) .
+ eq waitOf(checkingNet, < X : Process | >) = uniform(ms(1), ms(100)) .
+ eq waitOf(restarting, < X : Process | >) = uniform(sec(5), sec(20)) .
+ eq waitOf(looking, < X : Process | >) = uniform(0, sec(1)) .
+ *** The wait after the call K to publish, if it ends before the 600 s
+ eq waitOf(nextCall(PM), < X : PublisherClient | calls : CA call(Y, PM, K),
+                                                 timers : TS [P ; ED ; allCalls(PM)] >)
+  = uniform(0, min(maxRetry(K), P)) .
+ *** The backoff after the delivery K: it grows from the minimum to the maximum
+ eq waitOf(delivery(PM), < S : Subscription | retryPolicy : retryPolicy(Min, Max), backlog : B [PM, waiting, K] B' >)
+  = uniform(between(Min, growth(K) * Min * 8/10, Max), between(Min, growth(K) * Min * 12/10, Max)) .
+
+ op growth : Nat -> Rat .
+ eq growth(K) = 12/10 * (5/4) ^ sd(K, 1) .
+
+ op between : Nat Rat Nat -> Nat .
+ eq between(N, R, K) = max(N, min(K, floor(R))) .
+
+ *** A step leaves one new random value at most: the delay of a message or a
+ *** timer. The result, with the random number N
+ op withNewValue : Trigger Configuration Nat -> Configuration .
+ ceq withNewValue(TR, dly(M, K) CF, N) = dly(M, sample(delayOf(M), N)) CF if K == toSample .
+ ceq withNewValue(TR, < X : Timed | timers : TS [K ; P ; TD] > CF, N)
+   = < X : Timed | timers : TS newTimer(TD, P, sample(waitOf(TD, < X : Timed | >), N)) > CF
+  if K == toSample .
+ *** The two sets of values that do not use the mark: see retryDelay and backoffs
+ eq withNewValue(expired(X, oneCall(PM)), < X : PublisherClient | timers : TS [0 ; P ; nextCall(PM)] > CF, N)
+  = < X : PublisherClient | timers : TS newTimer(nextCall(PM), P,
+      sample(waitOf(nextCall(PM), < X : PublisherClient | >), N)) > CF .
+ eq withNewValue(expired(S, delivery(PM)),
+                 < S : Subscription | backlog : B [PM, waiting, K] B', timers : TS [P ; ED ; delivery(PM)] > CF, N)
+  = < S : Subscription | timers : TS newTimer(delivery(PM), toSample,
+      sample(waitOf(delivery(PM), < S : Subscription | >), N)) > CF .
+ eq withNewValue(TR, CF, N) = CF [owise] .
+
+ *** The second number of a timer is its initial value, or 1 if it means nothing
+ op newTimer : TimerData NzNat Nat -> Timer .
+ eq newTimer(TD, P, K) = [K ; if P == toSample then max(K, 1) else P fi ; TD] .
+endom
+
+*******************
+*** One run     ***
+*******************
+
+omod RUN is
+ inc ORDER .
+ inc NEW-VALUES .
+
+ sorts Event Events .
+ subsort Event < Events .
+ sort Step .
+ sort Run .
+ sort End .
+ sort NextWay .
+
+ *** What has happened, and when: each new outcome in the log of an object
+ op _at_in_ : Outcome Nat Oid -> Event [ctor prec 80] .
+ op noEvents : -> Events [ctor] .
+ op _;_ : Events Events -> Events [ctor assoc id: noEvents prec 90] .
+
+ *** The boxes of the diagram. Is something at 0?
+ op look : -> Step [ctor] .
+ *** Pick one trigger: it is this one, with its part of the state apart and
+ *** the ways to apply its rules
+ op picked : Trigger Configuration Ways -> Step [ctor] .
+ *** Its rule has been applied: its part of the state before and after
+ op applied : Trigger Configuration Configuration -> Step [ctor] .
+ *** The time has advanced: is it the end?
+ op advanced : -> Step [ctor] .
+
+ *** run(step, state, time, next random number, events)
+ *** frozen: the rules of the model are only used by CHOICES
+ op run : Step System Nat Nat Events -> Run [ctor frozen] .
+
+ *** Result: why it ends, when, next random number, state and events
+ ops timeIsOver nothingToWaitFor stuck : -> End [ctor] .
+ op result : End System Nat Nat Events -> Run [ctor frozen] .
+
+ op next : Trigger Configuration Ways Configuration -> NextWay [ctor] .
+ op nothingReady : -> NextWay [ctor] .
+
+ vars CF CF' CF'' : Configuration .
+ var  TRS : Triggers .
+ var  TR : Trigger .
+ vars K N T : Nat .
+ var  EV : Events .
+ var  O : Outcome .
+ vars L L' : Log .
+ var  W : Ways .
+ var  Q : Qid .
+ var  R : Rat .
+ var  X : Oid .
+
+ op start : Nat -> Run .
+
+ op firstReady : Triggers Configuration -> NextWay .
+ eq firstReady(noTrigger, CF) = nothingReady .
+ eq firstReady(TR ; TRS, CF) = tryIt(split(TR, CF), TR, TRS, CF) .
+
+ op tryIt : Split Trigger Triggers Configuration -> NextWay .
+ eq tryIt(CF' && CF'', TR, TRS, CF) = ifAny(ways(TR, CF'), CF' && CF'', TR, TRS, CF) .
+
+ op ifAny : Ways Split Trigger Triggers Configuration -> NextWay .
+ eq ifAny(noWay, CF' && CF'', TR, TRS, CF) = firstReady(TRS, CF) .
+ eq ifAny(W, CF' && CF'', TR, TRS, CF) = next(TR, CF', W, CF'') [owise] .
+
+ op news : Configuration Configuration Nat -> Events .
+ eq news(CF, < X : Client | log : L' > CF', T) = new(logIn(CF), L', X, T) .
+ eq news(CF, < X : Publisher | log : L' > CF', T) = new(logIn(CF), L', X, T) .
+ eq news(CF, < X : PublisherClient | log : L' > CF', T) = new(logIn(CF), L', X, T) .
+ eq news(CF, CF', T) = noEvents [owise] .
+
+ op logIn : Configuration -> Log .
+ eq logIn(< X : Client | log : L > CF) = L .
+ eq logIn(< X : Publisher | log : L > CF) = L .
+ eq logIn(< X : PublisherClient | log : L > CF) = L .
+
+ op new : Log Log Oid Nat -> Events .
+ eq new(O | L, O | L', X, T) = new(L, L', X, T) .
+ eq new(L, O | L', X, T) = (O at T in X) ; new(L, L', X, T) [owise] .
+ eq new(L, noLog, X, T) = noEvents .
+
+ *** 1. Start
+ rl [start] : start(N) => run(look, initial, 0, N, noEvents) .
+
+ *** 2. Is something at 0? The first trigger, in the fixed order, that some
+ *** rule can use. If there is none, the time advances
+ crl [pick] :
+     run(look, { CF }, T, N, EV) => run(picked(TR, CF', W), { CF'' }, T, N, EV)
+  if next(TR, CF', W, CF'') := firstReady(triggers(CF), CF) .
+
+ crl [advance-time] :
+     run(look, { CF }, T, N, EV) => run(advanced, { timeEffect(CF, K) }, T + K, N, EV)
+  if firstReady(triggers(CF), CF) == nothingReady /\ K := mte(CF) /\ K > 0 .
+
+ *** 3. End of the run? The time limit, or nothing to wait for. The last case
+ *** would be an error: something is at 0 and no rule can use it
+ crl [go-on] :
+     run(advanced, { CF }, T, N, EV) => run(look, { CF }, T, N, EV) if T <= timeLimit .
+
+ crl [time-limit] :
+     run(advanced, { CF }, T, N, EV) => result(timeIsOver, { CF }, T, N, EV) if T > timeLimit .
+
+ crl [nothing-left] :
+     run(look, { CF }, T, N, EV) => result(nothingToWaitFor, { CF }, T, N, EV)
+  if firstReady(triggers(CF), CF) == nothingReady /\ mte(CF) == inf .
+
+ crl [time-stops] :
+     run(look, { CF }, T, N, EV) => result(stuck, { CF }, T, N, EV)
+  if firstReady(triggers(CF), CF) == nothingReady /\ mte(CF) == 0 .
+
+ *** 4. Apply its rule. If there are several ways, one at random
+ crl [apply-rule] :
+     run(picked(TR, CF, W), { CF' }, T, N, EV) => run(applied(TR, CF, CF''), { CF' }, T, s N, EV)
+  if way(Q, CF'', R) := choose(W, N) .
+
+ *** 5. New delays and timers: each one takes a new random value
+ rl [new-values] :
+    run(applied(TR, CF, CF''), { CF' }, T, N, EV)
+ => run(look, { withNewValue(TR, CF'', N) CF' }, T, s N, EV ; news(CF, CF'', T)) .
+endom
+
+*******************
+*** Many runs   ***
+*******************
+
+omod ESTIMATES is
+ inc RUN .
+ pr CONVERSION .
+
+ sorts Measure Measures .
+ subsort Measure < Measures .
+ sorts Sum Sums .
+ subsort Sum < Sums .
+ sort Runs .
+ sorts Estimate Estimates .
+ subsort Estimate < Estimates .
+
+ *** What is measured in each run: G is R. If R is 0 or 1, it estimates a
+ *** probability; if not, a mean. A measure can be absent in some runs, for
+ *** example when something that did not happen did happen
+ op _is_ : String Rat -> Measure [ctor prec 70] .
+ op noMeasure : -> Measures [ctor] .
+ op _,_ : Measures Measures -> Measures [ctor assoc id: noMeasure prec 99] .
+
+ *** For each measure: how many runs, sum, sum of the squares, and whether it
+ *** has always been 0 or 1
+ op sum : String Nat Rat Rat Bool -> Sum [ctor] .
+ op noSums : -> Sums [ctor] .
+ op _;_ : Sums Sums -> Sums [ctor assoc id: noSums] .
+
+ op runs : Nat Run Sums Nat -> Runs [ctor] .
+ *** The last number: runs that got stuck. It has to be 0
+ op estimates : Nat Estimates Nat -> Runs [ctor] .
+
+ *** Name : estimate from lowest to highest, and with how many values
+ op _:_from_to_with_values : String Float Float Float Nat -> Estimate [ctor prec 70] .
+ op noEstimate : -> Estimates [ctor] .
+ op _,_ : Estimates Estimates -> Estimates [ctor assoc id: noEstimate prec 99] .
+
+ vars SU SUA SUB : Sums .
+ vars R R' R'' : Rat .
+ vars J K N T : Nat .
+ var  ME : Measures .
+ vars F F' : Float .
+ var  EV : Events .
+ var  G : String .
+ var  S : System .
+ var  B : Bool .
+ var  EN : End .
+
+ *** What to measure in a run: each scenario says it
+ op measuresOf : Events -> Measures .
+
+ op yes : Bool -> Nat .
+ eq yes(true) = 1 .
+ eq yes(false) = 0 .
+
+ op add : Measures Sums -> Sums .
+ eq add(noMeasure, SU) = SU .
+ eq add((G is R, ME), SU) = add(ME, addOne(G is R, SU)) .
+
+ op addOne : Measure Sums -> Sums .
+ eq addOne(G is R, SUB ; sum(G, N, R', R'', B) ; SUA)
+  = SUB ; sum(G, s N, R' + R, R'' + R * R, B and (R == 0 or R == 1)) ; SUA .
+ eq addOne(G is R, SU) = SU ; sum(G, 1, R, R * R, R == 0 or R == 1) [owise] .
+
+ *** runs(how many, first random number)
+ op runs : Nat Nat -> Runs .
+
+ *** Estimate with a confidence interval of 95 %: that of Wilson for a
+ *** probability, and that of the normal distribution for a mean
+ op estimate : Sums -> Estimates .
+ eq estimate(noSums) = noEstimate .
+ eq estimate(sum(G, N, R, R', B) ; SU)
+  = (if B then wilson(G, N, R / N) else normal(G, N, R / N, R' / N) fi), estimate(SU) .
+
+ op z : -> Float .
+ eq z = 1.96 .
+
+ op wilson : String Nat Rat -> Estimate .
+ eq wilson(G, N, R) = wilson(G, N, float(R), float(N)) .
+
+ op wilson : String Nat Float Float -> Estimate .
+ eq wilson(G, N, F, F')
+  = G : rounded(F)
+    from rounded((F + z * z / (2.0 * F') - z * sqrt((F * (1.0 - F) + z * z / (4.0 * F')) / F'))
+                 / (1.0 + z * z / F'))
+    to rounded((F + z * z / (2.0 * F') + z * sqrt((F * (1.0 - F) + z * z / (4.0 * F')) / F'))
+               / (1.0 + z * z / F')) with N values .
+
+ op normal : String Nat Rat Rat -> Estimate .
+ eq normal(G, N, R, R') = normal(G, N, float(R), z * sqrt(float((R' - R * R) / N))) .
+
+ op normal : String Nat Float Float -> Estimate .
+ eq normal(G, N, F, F')
+  = G : rounded(F) from rounded(F - F') to rounded(F + F') with N values .
+
+ op rounded : Float -> Float .
+ eq rounded(F) = floor(F * 1000.0 + 0.5) / 1000.0 .
+
+ *** N runs, one after another: each one goes on with the random numbers
+ rl [first-run] : runs(s N, K) => runs(N, start(K), noSums, 0) .
+
+ rl [next-run] :
+    runs(s N, result(EN, S, T, K, EV), SU, J)
+ => runs(N, start(K), add(measuresOf(EV), SU), J + yes(EN == stuck)) .
+
+ rl [estimate] :
+    runs(0, result(EN, S, T, K, EV), SU, J)
+ => estimates(K, estimate(add(measuresOf(EV), SU)), J + yes(EN == stuck)) .
+endom

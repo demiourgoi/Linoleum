@@ -1,0 +1,89 @@
+load sigterm.maude
+
+*** A scenario that uses the rest of tables 2 and 3: handlers that fail, losses,
+*** calls to publish without answer, backoff, dead letter topic, two workers,
+*** creation of topics and subscriptions, and all the signals. It is only to
+*** check that every step has one successor, that no value is left without
+*** sampling and that the time does not stop
+omod EVERYTHING is
+ inc ESTIMATES .
+ inc PUBLICATIONS .
+
+ var  RP : RetryPolicy .
+ var  DL : DeadLetter .
+ var  SC : SubConfig .
+ var  SE : Settings .
+ var  SS : Streams .
+ var  TI : TimeInf .
+ var  C : Content .
+ var  EV : Events .
+ var  PM : PubMsg .
+ vars K N : Nat .
+ var  B : Bool .
+ var  F : Cond .
+ var  M : Msg .
+ var  X : Oid .
+
+ eq initial
+  = { < publisher(0) : Publisher | outbox : publications(8), google : google(0), blocking : true,
+          timeout : sec(3), raiseException : true, middlewares : noMiddleware, log : noLog,
+          timers : [0 ; sec(1) ; nextPub] >
+      < google(0) : PublisherClient | publisher : publisher(0), calls : noCalls, log : noLog,
+          timers : noTimer >
+      < topic(0) : Topic | exists : true, subscriptions : subscription(0) subscription(1) >
+      < topic(1) : Topic | exists : true, subscriptions : subscription(2) >
+      < topic(2) : Topic | exists : false, subscriptions : noOids >
+      subs(0, true, stream(client(0), 3, sec(60)) stream(client(1), 3, sec(60)), noFilter,
+           retryPolicy(sec(2), sec(20)), deadLetter(topic(1), 3, 3), inf)
+      subs(1, true, noStreams, noFilter, noRetryPolicy, noDeadLetter, sec(20))
+      subs(2, true, stream(client(2), 3, sec(60)), noFilter, noRetryPolicy, noDeadLetter, inf)
+      subs(3, false, noStreams, noFilter, noRetryPolicy, noDeadLetter, inf)
+      worker(0, 0, config(topic(0), noFilter, noRetryPolicy),
+             settings(inherit, noFilter, never, nackOn(transient)))
+      worker(1, 0, config(topic(0), noFilter, noRetryPolicy),
+             settings(inherit, noFilter, never, raisesIn(postFailure, noFilter)))
+      worker(2, 2, config(topic(1), noFilter, noRetryPolicy),
+             settings("version" = v("2.0"), noFilter, never, noMiddleware))
+      newWorker(3, 3, config(topic(2), noFilter, noRetryPolicy),
+                settings(inherit, noFilter, never, noMiddleware))
+      newWorker(4, 3, config(topic(2), noFilter, noRetryPolicy),
+                settings(inherit, noFilter, never, noMiddleware))
+      newWorker(5, 1, config(topic(0), noFilter, retryPolicy(sec(1), sec(5))),
+                settings(inherit, noFilter, never, noMiddleware))
+      < net : Network | losses : 1000, kinds : acks extensions requests responses >
+      [signal(0, sigterm) ; signal(0, sigterm) ; signal(1, sigkill) ; signal(2, offline) ; signal(2, sigterm)
+       ; signal(3, setupFailed) ; signal(4, offline) ; signal(5, sigterm) ; signal(5, offline)] } .
+ eq timeLimit = sec(700) .
+ eq handlerTime(X) = uniform(ms(100), sec(20)) .
+ eq signalTime(M) = uniform(0, sec(60)) .
+ eq failure(X, PM) = 3/10 .
+ eq loss(M) = 2/5 .
+ eq measuresOf(EV) = noMeasure .
+
+ op worker : Nat Nat SubConfig Settings -> Configuration .
+ eq worker(N, K, SC, SE)
+  = < client(N) : Client | subscription : subscription(K), process : process(N), wanted : SC,
+        settings : SE, errors : 100, raised : false, mode : streaming, maxMessages : 3,
+        maxLease : sec(40), extension : sec(10), longest : sec(10), acks : 0, counted : 0, free : 1,
+        running : nobody, queue : noQueue, log : noLog, timers : [sec(9) ; sec(9) ; renewing] >
+    < process(N) : Process | clients : client(N), waitingFor : noOids, failed : noOids, status : up,
+        gracePeriod : sec(10), restarts : inf, connection : 0, closed : none,
+        timers : [inf ; sec(10) ; grace] > .
+
+ op newWorker : Nat Nat SubConfig Settings -> Configuration .
+ eq newWorker(N, K, SC, SE) = notYet(worker(N, K, SC, SE)) .
+
+ op notYet : Configuration -> Configuration .
+ eq notYet(< client(N) : Client | > < process(N) : Process | >)
+  = < client(N) : Client | mode : closed, timers : noTimer >
+    < process(N) : Process | status : down, timers : [sec(2) ; sec(2) ; restarting] > .
+
+ op subs : Nat Bool Streams Cond RetryPolicy DeadLetter TimeInf -> Object .
+ eq subs(N, B, SS, F, RP, DL, TI)
+  = < subscription(N) : Subscription | exists : B, streams : SS, backendFilter : F,
+        retryPolicy : RP, deadLetter : DL, retention : TI,
+        backlog : noEntries, timers : [inf ; 1 ; delivering] > .
+
+ op signal : Nat Content -> Msg .
+ eq signal(N, C) = to process(N) from system : C .
+endom

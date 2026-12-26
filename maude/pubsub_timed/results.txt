@@ -1,352 +1,371 @@
-Results of the timed model, 2026-12-24.
+Results of the timed model, 2026-12-25.
 umaudemc 0.19. true/false: verdict; in brackets, states explored.
-"reduced": REDUCED modules; "rules": the same check in the RULES modules;
-"renew": the module with -RENEW at the end. "not run": not tried with this
-version. "not finished": more than 170 s or 4.5 GB.
+"reduced": REDUCED modules; "rules": the same check in RULES-MIN; "renew": the
+module with -RENEW at the end; "at once": with -AT-ONCE at the end, where a
+message comes to all its subscriptions at once.
+"not finished": more than 100 s ("renew", "rules" and "at once" with the minimum)
+or 200 s (minimum and maximum), or 4.7 GB.
 
-firstStart(false) |= <> handled(client(0), 'c) is false also with the minimum
-delays. "c" is published 50 ms after the worker starts. Creating the topic and the
-subscription takes three calls of 50 ms, so it is lost.
+With the minimum delays the 80 checks finish. With minimum and maximum, 73 do. The
+verdict is the same with everything as rules and with the reduction in the 76 that
+finish both ways.
 
-within(4000, crashStopped(0))  |=  inTime(processDown)
-    minimum:             reduced true (53)        rules true (2488)      renew true (209)
-    minimum and maximum: reduced true (4079)      rules not run          renew not run
-crashStopped(0)  |=  aNeverInterrupted
-    minimum:             reduced false (42)       rules false (161)      renew false (50)
-    minimum and maximum: reduced false (50)       rules not run          renew not run
+Three properties are true with -AT-ONCE and the minimum delays, and false without
+it: see section 8 of design_decisions.md.
+
 init  |=  [] ~ someDuplicate
-    minimum:             reduced true (586)       rules not run          renew true (2273)
-    minimum and maximum: reduced not run          rules not run          renew not run
-init  |=  <> [] everythingHandled
-    minimum:             reduced true (586)       rules not run          renew true (2273)
-    minimum and maximum: reduced not run          rules not run          renew not run
+    minimum:             reduced true (45033)         at once true (230)         rules not finished         renew true (45111)
+    minimum and maximum: reduced not finished         at once not finished
 within(200, init)  |=  inTime(cHandled)
-    minimum:             reduced true (327)       rules not run          renew true (1244)
-    minimum and maximum: reduced false (6069)     rules not run          renew not run
-init  |=  [] backendFilterHides
-    minimum:             reduced true (586)       rules not run          renew true (2273)
-    minimum and maximum: reduced not run          rules not run          renew not run
+    minimum:             reduced false (600)          at once true (144)         rules false (9973)         renew false (619)
+    minimum and maximum: reduced false (8540)         at once false (2513)
 within(150, init)  |=  inTime(cHandled)
-    minimum:             reduced false (100)      rules false (403)      renew false (102)
-    minimum and maximum: reduced false (126)      rules not run          renew not run
-small(2, 0, nothing)  |=  <> [] smallHandled
-    minimum:             reduced true (4315)      rules true (62660)     renew true (91258)
-    minimum and maximum: reduced true (12645)     rules not run          renew not run
-small(1, 1, acks extensions)  |=  <> [] smallHandled
-    minimum:             reduced true (21576)     rules true (238553)    renew true (651049)
-    minimum and maximum: reduced true (97555)     rules not run          renew not run
-within(3600000, small(1, 0, nothing))  |=  inTime(smallHandled)
-    minimum:             reduced false (862)      rules false (3420)     renew false (10865)
-    minimum and maximum: reduced false (879)      rules not run          renew not run
-within(60000, small(0, 1, acks))  |=  [] (someDuplicate -> timeUp)
-    minimum:             reduced false (67)       rules false (200)      renew false (70)
-    minimum and maximum: reduced false (79)       rules not run          renew not run
+    minimum:             reduced false (95)           at once false (85)         rules false (263)          renew false (114)
+    minimum and maximum: reduced false (113)          at once false (103)
+init  |=  [] backendFilterHides
+    minimum:             reduced true (45033)         at once true (230)         rules not finished         renew true (45111)
+    minimum and maximum: reduced not finished         at once not finished
+init  |=  <> [] everythingHandled
+    minimum:             reduced true (45033)         at once true (230)         rules not finished         renew true (45111)
+    minimum and maximum: reduced not finished         at once not finished
 small(0, 2, acks extensions)  |=  <> [] smallHandled
-    minimum:             reduced true (821)       rules true (76233)     renew true (2662)
-    minimum and maximum: reduced true (37318)     rules not run          renew not run
-slow(1, extensions, 0, nil)  |=  [] ~ someDuplicate
-    minimum:             reduced false (61)       rules false (288)      renew false (677)
-    minimum and maximum: reduced false (73)       rules not run          renew not run
+    minimum:             reduced true (7351)          at once true (2655)        rules true (22998)         renew not finished
+    minimum and maximum: reduced true (88890)         at once true (20870)
+within(3600000, small(1, 0, nothing))  |=  inTime(smallHandled)
+    minimum:             reduced false (1655)         at once false (1651)       rules false (3334)         renew false (14450)
+    minimum and maximum: reduced false (1666)         at once false (1662)
+within(60000, small(0, 1, acks))  |=  [] (someDuplicate -> timeUp)
+    minimum:             reduced false (102)          at once false (98)         rules false (155)          renew false (4151)
+    minimum and maximum: reduced false (110)          at once false (106)
 small(0, 1, extensions)  |=  [] ~ someDuplicate
-    minimum:             reduced true (264)       rules true (60565)     renew true (980)
-    minimum and maximum: reduced true (18463)     rules not run          renew not run
+    minimum:             reduced true (1183)          at once true (157)         rules true (9143)          renew true (1339)
+    minimum and maximum: reduced true (36574)         at once true (7695)
+slow(1, extensions, 0, nil)  |=  [] ~ someDuplicate
+    minimum:             reduced false (114)          at once false (112)        rules false (345)          renew false (3887)
+    minimum and maximum: reduced false (122)          at once false (120)
 within(60000, small(1, 0, nothing))  |=  aRetriedInTime
-    minimum:             reduced false (1710)     rules false (8685)     renew false (28972)
-    minimum and maximum: reduced false (1801)     rules not run          renew not run
+    minimum:             reduced false (4116)         at once false (4112)       rules false (11862)        renew not finished
+    minimum and maximum: reduced false (4159)         at once false (4155)
 within(60000, smallNewApp(1, 0, nothing))  |=  aRetriedInTime
-    minimum:             reduced true (150)       rules true (26118)     renew true (512)
-    minimum and maximum: reduced true (9145)      rules not run          renew not run
-stopped(0)  |=  aAckedIfProcessed
-    minimum:             reduced false (94)       rules false (19730)    renew false (95)
-    minimum and maximum: reduced false (163)      rules not run          renew not run
-slowStopped  |=  aNeverInterrupted
-    minimum:             reduced false (168)      rules false (26359)    renew false (777)
-    minimum and maximum: reduced false (360)      rules not run          renew not run
-stopped(1)  |=  [] ~ someDuplicate
-    minimum:             reduced false (257)      rules not run          renew false (506)
-    minimum and maximum: reduced false (4937)     rules not run          renew not run
-poison(0)  |=  <> [] aDone
-    minimum:             reduced false (53)       rules false (205)      renew false (55)
-    minimum and maximum: reduced false (64)       rules not run          renew not run
+    minimum:             reduced true (920)           at once true (174)         rules true (6390)          renew true (12665)
+    minimum and maximum: reduced true (27351)         at once true (4822)
 stopped(1)  |=  <> [] smallHandled
-    minimum:             reduced true (860)       rules not run          renew true (2696)
-    minimum and maximum: reduced true (48389)     rules not run          renew not run
-poisonOther(0)  |=  <> [] aDone
-    minimum:             reduced true (84)        rules true (4009)      renew true (282)
-    minimum and maximum: reduced true (7454)      rules not run          renew not run
-poison(0)  |=  <> [] processDown
-    minimum:             reduced true (482)       rules true (118218)    renew true (1817)
-    minimum and maximum: reduced not run          rules not run          renew not run
-killed(1)  |=  <> [] smallHandled
-    minimum:             reduced true (744)       rules not run          renew true (2338)
-    minimum and maximum: reduced true (52001)     rules not run          renew not run
-twoWorkers(0, 0, nil)  |=  <> [] workersDone
-    minimum:             reduced true (106)       rules true (2146)      renew true (278)
-    minimum and maximum: reduced true (2453)      rules true (155023)    renew not run
-poisonOther(inf)  |=  <> [] aDone
-    minimum:             reduced true (814)       rules true (69877)     renew true (1779)
-    minimum and maximum: reduced true (37773)     rules not run          renew not run
-poisonOther(inf)  |=  downAgain
-    minimum:             reduced true (814)       rules true (69877)     renew true (1779)
-    minimum and maximum: reduced true (37773)     rules not run          renew not run
-twoWorkers(0, 0, nil)  |=  [] ~ byBothWorkers(a)
-    minimum:             reduced true (106)       rules true (2146)      renew true (278)
-    minimum and maximum: reduced true (2453)      rules true (155023)    renew not run
-twoWorkers(0, 0, nil)  |=  <> log(client(0), processed(a))
-    minimum:             reduced false (58)       rules false (830)      renew false (101)
-    minimum and maximum: reduced false (334)      rules false (6869)     renew not run
-twoWorkers(0, 0, to process(0) from system : sigterm)  |=  [] ~ byBothWorkers(a)
-    minimum:             reduced false (88)       rules false (2136)     renew false (118)
-    minimum and maximum: reduced false (407)      rules false (35058)    renew not run
-deadLetters(5, 5, noRetryPolicy)  |=  <> [] deadLetterHandled
-    minimum:             reduced true (73)        rules true (1218)      renew true (163)
-    minimum and maximum: reduced true (4315)      rules true (41039)     renew not run
-twoWorkers(1, 0, to process(0) from system : sigkill)  |=  <> [] workersDone
-    minimum:             reduced true (1000)      rules true (16395)     renew true (2924)
-    minimum and maximum: reduced true (25454)     rules not run          renew not run
-deadLetters(5, 7, retryPolicy(10000, 600000))  |=  <> [] deadLetterHandled
-    minimum:             reduced true (153)       rules true (2208)      renew true (353)
-    minimum and maximum: reduced true (1277)      rules true (12647)     renew not run
-onlyRetention(inf, retryPolicy(10000, 600000))  |=  <> [] drained(subscription(0))
-    minimum:             reduced false (114)      rules false (336)      renew false (122)
-    minimum and maximum: reduced false (132)      rules false (336)      renew not run
-onlyRetention(600000, retryPolicy(10000, 600000))  |=  <> [] drained(subscription(0))
-    minimum:             reduced true (90)        rules true (1313)      renew true (164)
-    minimum and maximum: reduced true (3937)      rules true (28976)     renew not run
-onlyRetention(600000, retryPolicy(10000, 600000))  |=  <> log(client(0), processed(b))
-    minimum:             reduced false (84)       rules false (257)      renew false (90)
-    minimum and maximum: reduced false (98)       rules false (257)      renew not run
-onePub(false, 1, requests responses)  |=  <> handled(client(0), 'a)
-    minimum:             reduced true (31)        rules true (793)       renew true (51)
-    minimum and maximum: reduced true (249)       rules true (5316)      renew not run
-onePub(false, 1, requests)  |=  [] ~ twoCopies(client(0), 'a)
-    minimum:             reduced true (38)        rules true (831)       renew true (61)
-    minimum and maximum: reduced true (267)       rules true (5450)      renew not run
-onePub(true, 0, nothing)  |=  [] ~ log(publisher(0), raisedToApp(a))
-    minimum:             reduced true (19)        rules true (420)       renew true (32)
-    minimum and maximum: reduced true (106)       rules true (1673)      renew not run
-onePub(false, 1, responses)  |=  [] ~ twoCopies(client(0), 'a)
-    minimum:             reduced false (44)       rules false (117)      renew false (46)
-    minimum and maximum: reduced false (59)       rules false (117)      renew not run
-onePub(true, 1, requests)  |=  [] ~ toldButPublished
-    minimum:             reduced false (40)       rules false (76)       renew false (54)
-    minimum and maximum: reduced false (96)       rules false (76)       renew not run
-onePub(true, 20, requests)  |=  <> handled(client(0), 'a)
-    minimum:             reduced false (137)      rules false (115)      renew false (209)
-    minimum and maximum: reduced false (451)      rules false (115)      renew not run
-noTopic(true)  |=  <> log(publisher(0), raisedToApp(a))
-    minimum:             reduced true (6)         rules true (35)        renew true (6)
-    minimum and maximum: reduced true (18)        rules true (62)        renew not run
-noTopic(false)  |=  <> log(publisher(0), raisedToApp(a))
-    minimum:             reduced false (6)        rules false (26)       renew false (6)
-    minimum and maximum: reduced false (8)        rules false (26)       renew not run
-middlewares(smallPubs, noMiddleware, hookRaises(prePublish), 0)  |=  <> handled(client(0), 'a)
-    minimum:             reduced false (20)       rules false (66)       renew false (21)
-    minimum and maximum: reduced false (24)       rules false (66)       renew not run
-middlewares(smallPubs, noMiddleware, hookRaises(prePublish), 0)  |=  <> handled(client(0), 'c)
-    minimum:             reduced true (15)        rules true (400)       renew true (24)
-    minimum and maximum: reduced true (86)        rules true (1564)      renew not run
-middlewares(smallPubs, noMiddleware, hookRaises(postPublishSuccess), 0)  |=  [] ~ toldButPublished
-    minimum:             reduced false (33)       rules false (122)      renew false (34)
-    minimum and maximum: reduced false (41)       rules false (122)      renew not run
-middlewares(smallPubs, hookRaises(postSuccess), noMiddleware, 0)  |=  <> [] processDown
-    minimum:             reduced true (43)        rules true (954)       renew true (79)
-    minimum and maximum: reduced true (1301)      rules true (38419)     renew not run
-middlewares(smallPubs, hookRaises(postSuccess), noMiddleware, 1)  |=  <> [] aDone
-    minimum:             reduced true (66)        rules true (1270)      renew true (124)
-    minimum and maximum: reduced true (2261)      rules true (70337)     renew not run
-middlewares(smallPubs, hookRaises(preProcess), noMiddleware, 1)  |=  <> aDone
-    minimum:             reduced false (62)       rules false (242)      renew false (64)
-    minimum and maximum: reduced false (76)       rules false (242)      renew not run
-middlewares(onlyB, unrecoverableMiddleware >> raisesIn(postFailure, noFilter), noMiddleware, inf)  |=  downAgain
-    minimum:             reduced false (42)       rules false (917)      renew false (66)
-    minimum and maximum: reduced false (209)      rules false (4574)     renew not run
-middlewares(onlyB, raisesIn(postFailure, noFilter) >> unrecoverableMiddleware, noMiddleware, inf)  |=  downAgain
-    minimum:             reduced true (404)       rules true (19253)     renew true (1327)
-    minimum and maximum: reduced not finished     rules not finished     renew not run
-firstStart(false)  |=  <> handled(client(0), 'a)
-    minimum:             reduced false (27)       rules false (132)      renew false (27)
-    minimum and maximum: reduced false (36)       rules false (132)      renew not run
-firstStart(false)  |=  <> handled(client(0), 'c)
-    minimum:             reduced false (27)       rules false (132)      renew false (27)
-    minimum and maximum: reduced false (36)       rules false (132)      renew not run
-firstStart(true)  |=  <> handled(client(0), 'a)
-    minimum:             reduced true (32)        rules true (1781)      renew true (47)
-    minimum and maximum: reduced true (583)       rules true (37708)     renew not run
-slow(0, nothing, 0, nil)  |=  <> extendsFor(client(2), 70000)
-    minimum:             reduced true (38)        rules true (1386)      renew true (442)
-    minimum and maximum: reduced true (210)       rules true (7882)      renew not run
-firstStart(true)  |=  <> handled(client(0), 'c)
-    minimum:             reduced false (32)       rules false (137)      renew false (33)
-    minimum and maximum: reduced false (41)       rules false (137)      renew not run
-slowTwice(1, acks)  |=  <> [] drained(subscription(0))
-    minimum:             reduced true (107)       rules true (1659)      renew true (3266)
-    minimum and maximum: reduced true (3151)      rules true (233718)    renew not run
-limited(1, 0)  |=  <> [] limitedHandled
-    minimum:             reduced true (33)        rules true (646)       renew true (60)
-    minimum and maximum: reduced true (399)       rules true (19105)     renew not run
-within(180, limited(1, 0))  |=  inTime(log(client(0), processed(c)))
-    minimum:             reduced false (33)       rules false (124)      renew false (34)
-    minimum and maximum: reduced false (41)       rules false (124)      renew not run
-disconnected(1)  |=  <> [] smallHandled
-    minimum:             reduced true (780)       rules not run          renew true (2413)
-    minimum and maximum: reduced true (30139)     rules not run          renew not run
-within(180, limited(1000, 0))  |=  inTime(log(client(0), processed(c)))
-    minimum:             reduced true (27)        rules true (735)       renew true (50)
-    minimum and maximum: reduced false (58)       rules false (185)      renew not run
-within(60000, limited(1, 1))  |=  cNotBlocked
-    minimum:             reduced false (1686)     rules false (8554)     renew false (28945)
-    minimum and maximum: reduced false (1757)     rules false (9007)     renew not run
-within(60000, limited(1000, 1))  |=  cNotBlocked
-    minimum:             reduced true (1690)      rules true (10944)     renew true (36249)
-    minimum and maximum: reduced true (4374)      rules true (71724)     renew not run
-limited(1, 1)  |=  <> [] limitedHandled
-    minimum:             reduced true (1736)      rules true (13459)     renew true (36450)
-    minimum and maximum: reduced true (3160)      rules true (39294)     renew not run
-poison(inf)  |=  <> aDone
-    minimum:             reduced false (26225)    rules not run          renew false (26832)
-    minimum and maximum: reduced false (31304)    rules not run          renew not run
-within(9000, stopped(1))  |=  [] (someDuplicate -> timeUp)
-    minimum:             reduced true (874)       rules not run          renew true (2782)
-    minimum and maximum: reduced true (110252)    rules not run          renew not run
+    minimum:             reduced true (4941)          at once true (923)         rules true (100904)        renew true (308442)
+    minimum and maximum: reduced true (418499)        at once true (129680)
+stopped(1)  |=  [] ~ someDuplicate
+    minimum:             reduced false (392)          at once false (202)        rules false (15794)        renew false (749)
+    minimum and maximum: reduced false (2751)         at once false (1174)
+small(2, 0, nothing)  |=  <> [] smallHandled
+    minimum:             reduced true (24849)         at once true (12196)       rules true (90268)         renew not finished
+    minimum and maximum: reduced true (78303)         at once true (27038)
+stopped(0)  |=  aAckedIfProcessed
+    minimum:             reduced false (206)          at once false (83)         rules false (12484)        renew false (206)
+    minimum and maximum: reduced false (517)          at once false (122)
+slowStopped  |=  aNeverInterrupted
+    minimum:             reduced false (247)          at once false (226)        rules false (12550)        renew false (9356)
+    minimum and maximum: reduced false (632)          at once false (560)
+within(4000, crashStopped(0))  |=  inTime(processDown)
+    minimum:             reduced true (130)           at once true (39)          rules true (1453)          renew true (130)
+    minimum and maximum: reduced true (8410)          at once true (3077)
+crashStopped(0)  |=  aNeverInterrupted
+    minimum:             reduced false (38)           at once false (36)         rules false (113)          renew false (38)
+    minimum and maximum: reduced false (43)           at once false (41)
 within(145000, slow(1, acks, 0, nil))  |=  [] (someDuplicate -> timeUp)
-    minimum:             reduced false (55)       rules false (170)      renew false (863)
-    minimum and maximum: reduced false (61)       rules not run          renew false (1547)
-deadLetters(3, 7, noRetryPolicy)  |=  <> [] deadLetterHandled
-    minimum:             reduced true (165)       rules true (2462)      renew true (431)
-    minimum and maximum: reduced true (18447)     rules true (170972)    renew not run
+    minimum:             reduced false (133)          at once false (131)        rules false (177)          renew false (32522)
+    minimum and maximum: reduced false (137)          at once false (135)
+killed(1)  |=  <> [] smallHandled
+    minimum:             reduced true (4347)          at once true (827)         rules true (48704)         renew true (308802)
+    minimum and maximum: reduced true (390600)        at once true (84982)
+within(9000, stopped(1))  |=  [] (someDuplicate -> timeUp)
+    minimum:             reduced true (5291)          at once true (982)         rules true (108607)        renew true (310464)
+    minimum and maximum: reduced true (483096)        at once true (146019)
+poison(0)  |=  <> [] processDown
+    minimum:             reduced true (1388)          at once true (183)         rules true (49346)         renew true (1388)
+    minimum and maximum: reduced not finished         at once not finished
+poison(0)  |=  <> [] aDone
+    minimum:             reduced false (49)           at once false (45)         rules false (140)          renew false (49)
+    minimum and maximum: reduced false (55)           at once false (51)
+poisonOther(0)  |=  <> [] aDone
+    minimum:             reduced false (212)          at once true (63)          rules false (2316)         renew false (212)
+    minimum and maximum: reduced false (5761)         at once true (4674)
+poisonOther(inf)  |=  <> [] aDone
+    minimum:             reduced true (3953)          at once true (2909)        rules true (26125)         renew not finished
+    minimum and maximum: reduced not finished         at once true (644699)
+poison(inf)  |=  <> aDone
+    minimum:             reduced false (995)          at once false (991)        rules false (3256)         renew false (995)
+    minimum and maximum: reduced false (1079)         at once false (1075)
+poisonOther(inf)  |=  downAgain
+    minimum:             reduced true (3953)          at once true (2909)        rules true (26125)         renew not finished
+    minimum and maximum: reduced not finished         at once not finished
+twoWorkers(0, 0, nil)  |=  <> [] workersDone
+    minimum:             reduced true (255)           at once true (98)          rules true (1023)          renew true (565)
+    minimum and maximum: reduced true (4516)          at once true (1831)
+twoWorkers(0, 0, nil)  |=  [] ~ byBothWorkers(a)
+    minimum:             reduced true (255)           at once true (98)          rules true (1023)          renew true (565)
+    minimum and maximum: reduced true (4516)          at once true (1831)
+twoWorkers(0, 0, nil)  |=  <> log(client(0), processed(a))
+    minimum:             reduced false (60)           at once false (52)         rules false (257)          renew false (79)
+    minimum and maximum: reduced false (328)          at once false (249)
+twoWorkers(0, 0, to process(0) from system : sigterm)  |=  [] ~ byBothWorkers(a)
+    minimum:             reduced false (144)          at once false (78)         rules false (1286)         renew false (148)
+    minimum and maximum: reduced false (785)          at once false (292)
+twoWorkers(1, 0, to process(0) from system : sigkill)  |=  <> [] workersDone
+    minimum:             reduced true (1791)          at once true (793)         rules true (8224)          renew true (2022)
+    minimum and maximum: reduced true (44976)         at once true (16336)
+deadLetters(5, 5, noRetryPolicy)  |=  <> [] deadLetterHandled
+    minimum:             reduced true (121)           at once true (57)          rules true (437)           renew true (198)
+    minimum and maximum: reduced true (11774)         at once true (4457)
 deadLetters(3, 7, retryPolicy(10000, 600000))  |=  <> [] deadLetterHandled
-    minimum:             reduced true (189)       rules true (2690)      renew true (467)
-    minimum and maximum: reduced true (1897)      rules true (18325)     renew not run
-newTopic(1, 0)  |=  <> bothUp
-    minimum:             reduced false (40)       rules false (182)      renew not run
-    minimum and maximum: reduced false (50)       rules false (182)      renew not run
-newTopic(1, 1)  |=  <> bothUp
-    minimum:             reduced true (73)        rules true (2429)      renew not run
-    minimum and maximum: reduced true (1650)      rules true (25209)     renew not run
-newTopic(2000, 0)  |=  <> bothUp
-    minimum:             reduced true (34)        rules true (403)       renew not run
-    minimum and maximum: reduced true (174)       rules true (1835)      renew not run
-newTopic(1, 0)  |=  <> (handled(client(0), 'a) \/ handled(client(3), 'a))
-    minimum:             reduced true (73)        rules true (2847)      renew not run
-    minimum and maximum: reduced true (917)       rules true (22518)     renew not run
+    minimum:             reduced true (12857)         at once true (6274)        rules true (27262)         renew not finished
+    minimum and maximum: reduced true (862557)        at once true (458561)
+deadLetters(3, 7, noRetryPolicy)  |=  <> [] deadLetterHandled
+    minimum:             reduced true (313)           at once true (139)         rules true (1033)          renew true (698)
+    minimum and maximum: reduced true (52046)         at once true (18464)
+deadLetters(5, 7, retryPolicy(10000, 600000))  |=  <> [] deadLetterHandled
+    minimum:             reduced true (12596)         at once true (6185)        rules true (26434)         renew not finished
+    minimum and maximum: reduced true (833009)        at once true (447659)
+small(1, 1, acks extensions)  |=  <> [] smallHandled
+    minimum:             reduced true (84883)         at once true (40837)       rules true (275493)        renew not finished
+    minimum and maximum: reduced true (270004)        at once true (114936)
+onlyRetention(600000, retryPolicy(10000, 600000))  |=  <> log(client(0), processed(b))
+    minimum:             reduced false (736)          at once false (735)        rules false (1369)         renew false (1793)
+    minimum and maximum: reduced false (798)          at once false (797)
+onePub(false, 1, requests responses)  |=  <> handled(client(0), 'a)
+    minimum:             reduced true (72)            at once true (41)          rules true (260)           renew true (437)
+    minimum and maximum: reduced true (372)           at once true (237)
+onePub(false, 1, requests)  |=  [] ~ twoCopies(client(0), 'a)
+    minimum:             reduced true (71)            at once true (46)          rules true (259)           renew true (477)
+    minimum and maximum: reduced true (465)           at once true (289)
+onlyRetention(600000, retryPolicy(10000, 600000))  |=  <> [] drained(subscription(0))
+    minimum:             reduced true (9707)          at once true (4859)        rules true (15838)         renew true (163666)
+    minimum and maximum: reduced not finished         at once not finished
+onePub(false, 1, responses)  |=  [] ~ twoCopies(client(0), 'a)
+    minimum:             reduced false (51)           at once false (49)         rules false (93)           renew false (144)
+    minimum and maximum: reduced false (62)           at once false (60)
+onePub(true, 20, requests)  |=  <> handled(client(0), 'a)
+    minimum:             reduced false (360)          at once false (258)        rules false (282)          renew false (1403)
+    minimum and maximum: reduced false (666)          at once false (492)
 within(599999, onePub(true, 20, requests))  |=  [] (log(google(0), givenUp(a)) -> timeUp)
-    minimum:             reduced true (219)       rules true (4137)      renew not run
-    minimum and maximum: reduced false (760)      rules false (1834)     renew not run
+    minimum:             reduced true (1168)          at once true (1046)        rules true (2493)          renew true (18113)
+    minimum and maximum: reduced false (1768)         at once false (1445)
+onePub(true, 0, nothing)  |=  [] ~ log(publisher(0), raisedToApp(a))
+    minimum:             reduced true (31)            at once true (17)          rules true (124)           renew true (33)
+    minimum and maximum: reduced true (170)           at once true (104)
+onePub(true, 1, requests)  |=  [] ~ toldButPublished
+    minimum:             reduced false (64)           at once false (49)         rules false (72)           renew false (159)
+    minimum and maximum: reduced false (124)          at once false (90)
+noTopic(false)  |=  <> log(publisher(0), raisedToApp(a))
+    minimum:             reduced false (6)            at once false (6)          rules false (22)           renew false (6)
+    minimum and maximum: reduced false (8)            at once false (8)
+noTopic(true)  |=  <> log(publisher(0), raisedToApp(a))
+    minimum:             reduced true (6)             at once true (6)           rules true (25)            renew true (6)
+    minimum and maximum: reduced true (18)            at once true (18)
+middlewares(smallPubs, noMiddleware, hookRaises(prePublish), 0)  |=  <> handled(client(0), 'a)
+    minimum:             reduced false (20)           at once false (19)         rules false (47)           renew false (22)
+    minimum and maximum: reduced false (23)           at once false (22)
+middlewares(smallPubs, noMiddleware, hookRaises(prePublish), 0)  |=  <> handled(client(0), 'c)
+    minimum:             reduced true (26)            at once true (14)          rules true (112)           renew true (26)
+    minimum and maximum: reduced true (121)           at once true (79)
+middlewares(smallPubs, noMiddleware, hookRaises(postPublishSuccess), 0)  |=  [] ~ toldButPublished
+    minimum:             reduced false (32)           at once false (30)         rules false (84)           renew false (34)
+    minimum and maximum: reduced false (38)           at once false (36)
+middlewares(smallPubs, hookRaises(postSuccess), noMiddleware, 1)  |=  <> [] aDone
+    minimum:             reduced true (164)           at once true (53)          rules true (1044)          renew true (250)
+    minimum and maximum: reduced true (3937)          at once true (1883)
+middlewares(smallPubs, hookRaises(postSuccess), noMiddleware, 0)  |=  <> [] processDown
+    minimum:             reduced true (110)           at once true (33)          rules true (646)           renew true (110)
+    minimum and maximum: reduced true (3314)          at once true (1404)
+middlewares(smallPubs, hookRaises(preProcess), noMiddleware, 1)  |=  <> aDone
+    minimum:             reduced false (57)           at once false (55)         rules false (172)          renew false (57)
+    minimum and maximum: reduced false (64)           at once false (62)
+middlewares(onlyB, unrecoverableMiddleware >> raisesIn(postFailure, noFilter), noMiddleware, inf)  |=  downAgain
+    minimum:             reduced false (45)           at once false (31)         rules false (236)          renew false (47)
+    minimum and maximum: reduced false (275)          at once false (177)
+firstStart(false)  |=  <> handled(client(0), 'a)
+    minimum:             reduced false (27)           at once false (27)         rules false (115)          renew false (29)
+    minimum and maximum: reduced false (34)           at once false (34)
+middlewares(onlyB, raisesIn(postFailure, noFilter) >> unrecoverableMiddleware, noMiddleware, inf)  |=  downAgain
+    minimum:             reduced true (244)           at once true (230)         rules true (2506)          renew true (346)
+    minimum and maximum: reduced true (35527)         at once true (32229)
+onlyRetention(inf, retryPolicy(10000, 600000))  |=  <> [] drained(subscription(0))
+    minimum:             reduced false (36840)        at once false (36839)      rules not finished         renew false (30465)
+    minimum and maximum: reduced false (39848)        at once false (39847)
+firstStart(true)  |=  <> handled(client(0), 'c)
+    minimum:             reduced false (32)           at once false (30)         rules false (103)          renew false (34)
+    minimum and maximum: reduced false (38)           at once false (36)
+firstStart(false)  |=  <> handled(client(0), 'c)
+    minimum:             reduced false (27)           at once false (27)         rules false (115)          renew false (29)
+    minimum and maximum: reduced false (34)           at once false (34)
+firstStart(true)  |=  <> handled(client(0), 'a)
+    minimum:             reduced true (70)            at once true (29)          rules true (926)           renew true (120)
+    minimum and maximum: reduced true (1365)          at once true (377)
+slowTwice(1, acks)  |=  <> [] drained(subscription(0))
+    minimum:             reduced true (177)           at once true (104)         rules true (589)           renew true (7615)
+    minimum and maximum: reduced true (1893)          at once true (1133)
+slow(0, nothing, 0, nil)  |=  <> extendsFor(client(2), 70000)
+    minimum:             reduced true (143)           at once true (64)          rules true (662)           renew true (15341)
+    minimum and maximum: reduced true (719)           at once true (345)
+limited(1, 0)  |=  <> [] limitedHandled
+    minimum:             reduced true (92)            at once true (28)          rules true (370)           renew true (94)
+    minimum and maximum: reduced true (1168)          at once true (405)
+within(180, limited(1, 0))  |=  inTime(log(client(0), processed(c)))
+    minimum:             reduced false (32)           at once false (30)         rules false (86)           renew false (34)
+    minimum and maximum: reduced false (38)           at once false (36)
+within(180, limited(1000, 0))  |=  inTime(log(client(0), processed(c)))
+    minimum:             reduced false (46)           at once true (23)          rules false (155)          renew false (48)
+    minimum and maximum: reduced false (52)           at once false (50)
+disconnected(1)  |=  <> [] smallHandled
+    minimum:             reduced true (3459)          at once true (796)         rules true (49083)         renew true (55871)
+    minimum and maximum: reduced true (170326)        at once true (45871)
+within(60000, limited(1, 1))  |=  cNotBlocked
+    minimum:             reduced false (2487)         at once false (2485)       rules false (5794)         renew false (39957)
+    minimum and maximum: reduced false (3751)         at once false (3749)
+starting(5101, offline, 0)  |=  <> log(client(0), processed(a))
+    minimum:             reduced false (21)           at once false (19)         rules false (95)           renew false (21)
+    minimum and maximum: reduced false (27)           at once false (25)
+starting(5102, offline, 0)  |=  <> log(client(0), processed(a))
+    minimum:             reduced true (364)           at once true (176)         rules true (12871)         renew true (946)
+    minimum and maximum: reduced false (771)          at once false (769)
+starting(5060, setupFailed, 0)  |=  <> [] processDown
+    minimum:             reduced true (50)            at once true (19)          rules true (339)           renew true (50)
+    minimum and maximum: reduced true (233)           at once true (79)
+within(60000, limited(1000, 1))  |=  cNotBlocked
+    minimum:             reduced true (4976)          at once true (2481)        rules true (13363)         renew true (115621)
+    minimum and maximum: reduced true (11636)         at once true (5593)
+starting(5060, setupFailed, 0)  |=  <> log(client(0), processed(a))
+    minimum:             reduced false (21)           at once false (19)         rules false (95)           renew false (21)
+    minimum and maximum: reduced false (27)           at once false (25)
+starting(5060, setupFailed, 1)  |=  <> log(client(0), processed(a))
+    minimum:             reduced true (214)           at once true (101)         rules true (5231)          renew true (434)
+    minimum and maximum: reduced true (206773)        at once true (103349)
+limited(1, 1)  |=  <> [] limitedHandled
+    minimum:             reduced true (8612)          at once true (2481)        rules true (23068)         renew true (202177)
+    minimum and maximum: reduced true (37756)         at once true (12668)
+newTopic(1, 0)  |=  <> bothUp
+    minimum:             reduced false (51)           at once false (50)         rules false (170)          renew false (159)
+    minimum and maximum: reduced false (59)           at once false (58)
+newTopic(1, 1)  |=  <> bothUp
+    minimum:             reduced true (65)            at once true (65)          rules true (2036)          renew true (285)
+    minimum and maximum: reduced true (3016)          at once true (3016)
+newTopic(2000, 0)  |=  <> bothUp
+    minimum:             reduced true (30)            at once true (30)          rules true (283)           renew true (69)
+    minimum and maximum: reduced true (378)           at once true (378)
+newTopic(1, 0)  |=  <> (handled(client(0), 'a) \/ handled(client(3), 'a))
+    minimum:             reduced true (113)           at once true (91)          rules true (2128)          renew true (957)
+    minimum and maximum: reduced true (4414)          at once true (3262)
 
-A worker that starts (starting(T, signal, restarts)), only with REDUCED. Limit 90 s
-    starting(5060, setupFailed, 0)  |=  <> [] processDown
-        minimum: true (21); minimum and maximum: not finished
-    starting(5060, setupFailed, 0)  |=  <> log(client(0), processed(a))
-        minimum: false (21); minimum and maximum: false (28)
-    starting(5060, setupFailed, 1)  |=  <> log(client(0), processed(a))
-        minimum: true (305); minimum and maximum: not finished
-    starting(5101, offline, 0)  |=  <> [] processDown
-        minimum: true (468); minimum and maximum: not finished
-    starting(5101, offline, 0)  |=  <> log(client(0), processed(a))
-        minimum: false (22); minimum and maximum: false (30)
-    starting(5102, offline, 0)  |=  <> [] processDown
-        minimum: true (961); minimum and maximum: not finished
-    starting(5102, offline, 0)  |=  <> log(client(0), processed(a))
-        minimum: true (821); minimum and maximum: false (6214)
-    starting(5102, sigterm, 0)  |=  <> [] processDown
-        minimum: true (1845); minimum and maximum: not finished
+Coherence, state by state (tools/coherence_check.py). "partial": the states were not
+all explored in 90 s; "walk": random walks, 120 s.
 
-Topic to subscriptions with different delays (SPREAD, 0 or 45 ms)
-    REDUCED-MIN-SPREAD: poisonOther(0)  |=  <> [] aDone: true (286)
-    REDUCED-MIN-SPREAD: within(200, init)  |=  inTime(cHandled): false (1300)
-    REDUCED-MINMAX-SPREAD: poisonOther(0)  |=  <> [] aDone: false (10887)
-    REDUCED-MINMAX-SPREAD: within(200, init)  |=  inTime(cHandled): false (15012)
-
-Coherence, state by state (tools/coherence_check.py). "walk": random walks (WALK=1)
-MIN twoWorkers(0, 0, nil) states 2146 complete edges 5780 reduced 106 violations 0 [] 5s
-MIN deadLetters(5, 5, noRetryPolicy) states 1218 complete edges 2996 reduced 73 violations 0 [] 2s
-MIN deadLetters(5, 7, retryPolicy(10000, 600000)) states 2208 complete edges 5422 reduced 153 violations 0 [] 4s
-MIN onlyRetention(100000, retryPolicy(10000, 600000)) states 957 complete edges 2419 reduced 62 violations 0 [] 1s
-MIN slowTwice(1, acks) states 1659 complete edges 4204 reduced 107 violations 0 [] 3s
-MIN slowTwice(1, extensions) states 6305 complete edges 16224 reduced 409 violations 0 [] 11s
-MIN onePub(false, 2, requests responses) states 2953 complete edges 8117 reduced 158 violations 0 [] 5s
-MIN limited(1, 1) states 13459 complete edges 24634 reduced 1736 violations 0 [] 19s
-MIN slow(1, extensions, 0, nil) states 3302 complete edges 8986 reduced 261 violations 0 [] 7s
-MINMAX deadLetters(5, 7, retryPolicy(10000, 600000)) states 12647 complete edges 31896 reduced 1277 violations 0 [] 28s
-MINMAX onePub(false, 1, requests responses) states 8716 complete edges 27396 reduced 499 violations 0 [] 15s
-MINMAX onlyRetention(100000, retryPolicy(10000, 600000)) states 10957 complete edges 26695 reduced 1351 violations 0 [] 17s
-MINMAX slow(1, extensions, 0, nil) states 17811 partial of 18810 edges 57924 reduced 1423 violations 0 [] 45s
-MIN-RENEW slow(1, acks, 0, nil) states 5806 complete edges 14395 reduced 600 violations 0 [] 13s
-MIN-RENEW deadLetters(5, 7, retryPolicy(10000, 600000)) states 4518 complete edges 11467 reduced 353 violations 0 [] 9s
-MIN-RENEW limited(1, 1) states 32836 partial of 32923 edges 51944 reduced 5268 violations 0 [] 45s
-MIN-RENEW slowTwice(1, acks) states 21345 partial of 21881 edges 53351 reduced 1511 violations 0 [] 45s
-walk MINMAX onlyRetention(600000, noRetryPolicy) states 35251 partial of 56203 edges 58033 reduced 16664 violations 0 [] 82s
-MIN sameInstant(0, noRetryPolicy, noDeadLetter) states 921 complete edges 2626 reduced 45 violations 0 [] 2s
-MIN sameInstant(0, noRetryPolicy, deadLetter(topic(3), 1, 2)) states 934 complete edges 2645 reduced 48 violations 0 [] 2s
-MIN sameInstant(0, retryPolicy(10000, 600000), noDeadLetter) states 725 complete edges 1929 reduced 49 violations 0 [] 1s
-MIN sameInstant(0, retryPolicy(10000, 600000), deadLetter(topic(3), 1, 2)) states 738 complete edges 1948 reduced 52 violations 0 [] 1s
-MIN sameInstant(1, noRetryPolicy, noDeadLetter) states 1929 complete edges 5373 reduced 105 violations 0 [] 3s
-MIN sameInstant(1, noRetryPolicy, deadLetter(topic(3), 1, 2)) states 1602 complete edges 4321 reduced 108 violations 0 [] 2s
-MIN sameInstant(1, retryPolicy(10000, 600000), noDeadLetter) states 1393 complete edges 3427 reduced 123 violations 0 [] 2s
-MIN sameInstant(1, retryPolicy(10000, 600000), deadLetter(topic(3), 1, 2)) states 1268 complete edges 3078 reduced 124 violations 0 [] 2s
-MINMAX onlyRetention(100000, noRetryPolicy) states 26457 partial of 27283 edges 61399 reduced 2890 violations 0 [] 45s
-MIN extendedAtTheEnd states 14467 complete edges 33903 reduced 1488 violations 0 [] 24s
-MIN slow(2, extensions, 0, nil) states 10179 complete edges 21760 reduced 1214 violations 0 [] 25s
-MINMAX slow(2, extensions, 0, nil) states 19185 partial of 19605 edges 60347 reduced 1700 violations 0 [] 45s
-MIN-RENEW slow(1, extensions, 0, nil) states 16569 partial of 17820 edges 59073 reduced 738 violations 0 [] 45s
-MIN onePub(true, 20, requests) states 4115 complete edges 11463 reduced 197 violations 0 [] 7s
-MINMAX onePub(true, 20, requests) states 69486 partial of 75766 edges 221278 reduced 5973 violations 0 [] 100s
-MINMAX slowTwice(1, acks) states 22042 partial of 24588 edges 80520 reduced 1052 violations 0 [] 45s
-MIN firstStart(false) states 950 complete edges 2178 reduced 30 violations 0 [] 1s
-MIN firstStart(true) states 1803 complete edges 5260 reduced 38 violations 0 [] 2s
-MIN poisonOther(0) states 4009 complete edges 13592 reduced 84 violations 0 [] 8s
-MIN middlewares(onlyB, raisesIn(postFailure, noFilter) >> unrecoverableMiddleware, noMiddleware, inf) states 19253 complete edges 62268 reduced 404 violations 0 [] 26s
-MIN twoWorkers(1, 0, to process(0) from system : sigkill) states 16395 complete edges 41327 reduced 1000 violations 0 [] 29s
-MIN twoWorkers(1, 1, to process(0) from system : sigterm) states 26827 partial of 26903 edges 66142 reduced 1625 violations 0 [] 45s
-MIN co2 states 1389 complete edges 4134 reduced 47 violations 0 [] 1s
-MIN co1 states 8733 complete edges 29098 reduced 207 violations 0 [] 11s
-MIN slowStopped states 27938 partial of 28924 edges 125272 reduced 109 violations 0 [] 45s
-MIN co3 states 13078 complete edges 37696 reduced 647 violations 0 [] 14s
-MIN co5 states 6021 complete edges 15152 reduced 481 violations 0 [] 8s
-MIN co6 states 3716 complete edges 11526 reduced 144 violations 0 [] 4s
-MIN crashStopped(1) states 5622 complete edges 17867 reduced 169 violations 0 [] 10s
-MIN co4 states 18872 partial of 24000 edges 93040 reduced 196 violations 0 [] 45s
-MIN slow(0, nothing, 1, (to process(0) from system : sigterm) ; (to process(0) from system : sigterm)) states 21950 partial of 31211 edges 122830 reduced 242 violations 0 [] 45s
-MIN small(1, 1, acks extensions) states 13295 partial of 15804 edges 59891 reduced 131 violations 0 [] 45s
-MIN whileStarting(101, sigterm) states 18591 partial of 20584 edges 90062 reduced 63 violations 0 [] 45s
-MIN bothCreate(noRetryPolicy, retryPolicy(10000, 600000), 10, 10) states 33664 partial of 34874 edges 141867 reduced 30 violations 0 [] 45s
-MIN-RENEW crashStopped(1) states 22666 partial of 24482 edges 76349 reduced 768 violations 0 [] 45s
-MIN-RENEW small(1, 1, acks extensions) states 15381 partial of 18983 edges 67773 reduced 304 violations 0 [] 45s
-MIN-RENEW twoWorkers(1, 0, to process(0) from system : sigkill) states 23706 partial of 23784 edges 66778 reduced 966 violations 0 [] 45s
-walk MINMAX stopped(1) states 19071 partial of 39589 edges 43218 reduced 6617 violations 0 [] 81s
-walk MINMAX killed(1) states 19029 partial of 37992 edges 41711 reduced 6439 violations 0 [] 81s
-walk MINMAX poison(inf) states 22559 partial of 40491 edges 40797 reduced 10847 violations 0 [] 82s
-MIN lost(1, 60005) states 13078 complete edges 37696 reduced 647 violations 0 [] 16s
-MIN lost(2, 60005) states 30466 partial of 30602 edges 91645 reduced 1324 violations 0 [] 45s
-MIN lost(3, 70055) states 29235 partial of 31571 edges 67024 reduced 3131 violations 0 [] 45s
-MIN starting(5102, offline, 0) states 20097 partial of 21734 edges 97112 reduced 49 violations 0 [] 45s
-MINMAX starting(5102, offline, 0) states 17461 partial of 22642 edges 80341 reduced 473 violations 0 [] 45s
-MIN starting(5102, sigterm, 1) states 21527 partial of 22787 edges 103038 reduced 49 violations 0 [] 45s
-MINMAX starting(5102, sigterm, 1) states 16500 partial of 21200 edges 74203 reduced 501 violations 0 [] 45s
-MIN starting(5101, offline, 1) states 16655 partial of 22304 edges 88644 reduced 107 violations 0 [] 45s
-MINMAX starting(5101, offline, 1) states 18808 partial of 25206 edges 89286 reduced 576 violations 0 [] 45s
-MIN starting(5103, sigkill, 1) states 22665 partial of 23585 edges 107606 reduced 49 violations 0 [] 45s
-MINMAX starting(5103, sigkill, 1) states 16143 partial of 20620 edges 71686 reduced 501 violations 0 [] 45s
-MIN starting(5060, setupFailed, 1) states 16400 partial of 18692 edges 80321 reduced 57 violations 0 [] 45s
-MINMAX starting(5060, setupFailed, 1) states 18705 partial of 23402 edges 88697 reduced 423 violations 0 [] 45s
-MIN starting(5050, setupFailed, 0) states 358 complete edges 673 reduced 21 violations 0 [] 0s
-MINMAX starting(5050, setupFailed, 0) states 22009 partial of 27168 edges 107429 reduced 401 violations 0 [] 45s
-MIN starting(5100, setupFailed, 1) states 16863 partial of 19139 edges 82387 reduced 57 violations 0 [] 45s
-MINMAX starting(5100, setupFailed, 1) states 16381 partial of 20497 edges 75525 reduced 408 violations 0 [] 45s
-MIN starting(5102, setupFailed, 0) states 18189 partial of 20188 edges 88725 reduced 49 violations 0 [] 45s
-MINMAX starting(5102, setupFailed, 0) states 17950 partial of 23241 edges 82950 reduced 474 violations 0 [] 45s
-MIN starting(5050, sigterm, 1) states 17027 partial of 19285 edges 82967 reduced 58 violations 0 [] 45s
-MINMAX starting(5050, sigterm, 1) states 16552 partial of 20660 edges 76000 reduced 414 violations 0 [] 45s
-MIN-RENEW slow(2, extensions, 1, nil) states 22022 partial of 23942 edges 81723 reduced 1402 violations 0 [] 45s
-MIN-RENEW slowStopped states 31489 partial of 32462 edges 140228 reduced 149 violations 0 [] 45s
-MIN newTopic(1, 1) states 4035 complete edges 10279 reduced 137 violations 0 [] 6s
-MINMAX newTopic(1, 1) states 39310 complete edges 106886 reduced 2205 violations 0 [] 40s
-MIN newTopic(200, 1) states 1206 complete edges 3039 reduced 66 violations 0 [] 1s
-MINMAX newTopic(200, 1) states 33987 complete edges 100992 reduced 1815 violations 0 [] 37s
-MIN deadLetters(3, 7, noRetryPolicy) states 2462 complete edges 5960 reduced 165 violations 0 [] 3s
-MIN deadLetters(3, 7, retryPolicy(10000, 600000)) states 2690 complete edges 6590 reduced 189 violations 0 [] 3s
-MIN-RENEW deadLetters(3, 7, noRetryPolicy) states 5970 complete edges 14849 reduced 431 violations 0 [] 10s
-MIN-RENEW deadLetters(3, 7, retryPolicy(10000, 600000)) states 5982 complete edges 15173 reduced 467 violations 0 [] 11s
-MINMAX deadLetters(3, 7, retryPolicy(10000, 600000)) states 18325 complete edges 45268 reduced 1897 violations 0 [] 32s
-MINMAX deadLetters(3, 7, noRetryPolicy) states 57478 partial of 59855 edges 139937 reduced 6010 violations 0 [] 100s
+MIN deadLetters(5, 5, noRetryPolicy) states 437 complete edges 595 reduced 121 violations 0 [] 0s
+MIN deadLetters(5, 7, retryPolicy(10000, 600000)) states 26434 complete edges 36229 reduced 12596 violations 0 [] 27s
+MIN twoWorkers(0, 0, nil) states 1023 complete edges 1511 reduced 255 violations 0 [] 1s
+MIN onlyRetention(100000, retryPolicy(10000, 600000)) states 1084 complete edges 1286 reduced 540 violations 0 [] 1s
+MIN slowTwice(1, acks) states 589 complete edges 813 reduced 177 violations 0 [] 1s
+MIN onePub(false, 2, requests responses) states 1039 complete edges 1443 reduced 328 violations 0 [] 1s
+MIN slowTwice(1, extensions) states 2286 complete edges 3194 reduced 691 violations 0 [] 2s
+MIN slow(1, extensions, 0, nil) states 2702 complete edges 4521 reduced 843 violations 0 [] 3s
+MIN limited(1, 1) states 23068 complete edges 28893 reduced 8612 violations 0 [] 27s
+MINMAX onePub(false, 1, requests responses) states 2984 complete edges 4874 reduced 876 violations 0 [] 2s
+MINMAX deadLetters(5, 7, retryPolicy(10000, 600000)) states 59825 partial of 62233 edges 85751 reduced 25520 violations 0 [] 90s
+MINMAX onlyRetention(100000, retryPolicy(10000, 600000)) states 82310 partial of 83279 edges 102804 reduced 39768 violations 0 [] 90s
+MINMAX slow(1, extensions, 0, nil) states 22389 complete edges 38364 reduced 6991 violations 0 [] 45s
+MIN-RENEW deadLetters(5, 7, retryPolicy(10000, 600000)) states 70357 partial of 72222 edges 105579 reduced 42518 violations 0 [] 90s
+MIN-RENEW slow(1, acks, 0, nil) states 53750 partial of 53912 edges 88033 reduced 19585 violations 0 [] 90s
+MIN-RENEW limited(1, 1) states 79099 partial of 79397 edges 109530 reduced 24553 violations 0 [] 90s
+MIN-RENEW slowTwice(1, acks) states 24994 complete edges 34944 reduced 7615 violations 0 [] 28s
+MIN sameInstant(0, noRetryPolicy, noDeadLetter) states 283 complete edges 463 reduced 65 violations 0 [] 0s
+MIN sameInstant(0, noRetryPolicy, deadLetter(topic(3), 1, 2)) states 309 complete edges 501 reduced 71 violations 0 [] 0s
+MIN sameInstant(0, retryPolicy(10000, 600000), noDeadLetter) states 680 complete edges 786 reduced 356 violations 0 [] 0s
+MIN sameInstant(0, retryPolicy(10000, 600000), deadLetter(topic(3), 1, 2)) states 706 complete edges 824 reduced 362 violations 0 [] 1s
+MIN sameInstant(1, noRetryPolicy, noDeadLetter) states 629 complete edges 1055 reduced 144 violations 0 [] 0s
+MIN sameInstant(1, noRetryPolicy, deadLetter(topic(3), 1, 2)) states 607 complete edges 963 reduced 153 violations 0 [] 1s
+MIN sameInstant(1, retryPolicy(10000, 600000), noDeadLetter) states 2797 complete edges 3053 reduced 1636 violations 0 [] 3s
+MIN sameInstant(1, retryPolicy(10000, 600000), deadLetter(topic(3), 1, 2)) states 1944 complete edges 2190 reduced 1060 violations 0 [] 2s
+MINMAX onlyRetention(100000, noRetryPolicy) states 80189 partial of 81567 edges 107929 reduced 29857 violations 0 [] 90s
+walk MINMAX onlyRetention(600000, noRetryPolicy) states 76354 partial of 100585 edges 101663 reduced 47786 violations 0 [] 124s
+MIN extendedAtTheEnd states 5271 complete edges 6663 reduced 2056 violations 0 [] 6s
+MIN slow(2, extensions, 0, nil) states 12441 complete edges 18317 reduced 5063 violations 0 [] 20s
+MINMAX slow(2, extensions, 0, nil) states 49982 partial of 51059 edges 86213 reduced 16384 violations 0 [] 90s
+MIN onePub(true, 20, requests) states 1392 complete edges 1959 reduced 430 violations 0 [] 1s
+MIN-RENEW slow(1, extensions, 0, nil) states 42205 partial of 46160 edges 103040 reduced 11366 violations 0 [] 90s
+MINMAX onePub(true, 20, requests) states 65522 partial of 66667 edges 107562 reduced 19697 violations 0 [] 90s
+MIN firstStart(false) states 590 complete edges 1276 reduced 29 violations 0 [] 0s
+MINMAX slowTwice(1, acks) states 6490 complete edges 11037 reduced 1893 violations 0 [] 11s
+MIN firstStart(true) states 948 complete edges 1988 reduced 81 violations 0 [] 1s
+MIN poisonOther(0) states 4636 complete edges 12142 reduced 328 violations 0 [] 7s
+MIN middlewares(onlyB, raisesIn(postFailure, noFilter) >> unrecoverableMiddleware, noMiddleware, inf) states 2506 complete edges 5164 reduced 244 violations 0 [] 3s
+MIN twoWorkers(1, 0, to process(0) from system : sigkill) states 8224 complete edges 13039 reduced 1791 violations 0 [] 13s
+MIN twoWorkers(1, 1, to process(0) from system : sigterm) states 17479 complete edges 32646 reduced 2929 violations 0 [] 21s
+MIN co2 states 377 complete edges 718 reduced 46 violations 0 [] 0s
+MIN co1 states 2043 complete edges 4250 reduced 233 violations 0 [] 2s
+MIN slowStopped states 25306 complete edges 91260 reduced 869 violations 0 [] 42s
+MIN co3 states 2234 complete edges 3413 reduced 636 violations 0 [] 2s
+MIN co5 states 2039 complete edges 3081 reduced 577 violations 0 [] 2s
+MIN co6 states 3902 complete edges 10539 reduced 337 violations 0 [] 3s
+MIN crashStopped(1) states 10281 complete edges 23310 reduced 1522 violations 0 [] 17s
+MIN co4 states 21680 complete edges 68798 reduced 1124 violations 0 [] 49s
+MIN slow(0, nothing, 1, (to process(0) from system : sigterm) ; (to process(0) from system : sigterm)) states 25480 partial of 34563 edges 139523 reduced 486 violations 0 [] 90s
+MIN small(1, 1, acks extensions) states 27540 partial of 27637 edges 52740 reduced 7098 violations 0 [] 90s
+MIN whileStarting(101, sigterm) states 3558 complete edges 10077 reduced 180 violations 0 [] 7s
+MIN bothCreate(noRetryPolicy, retryPolicy(10000, 600000), 10, 10) states 18657 complete edges 71928 reduced 86 violations 0 [] 44s
+MIN-RENEW crashStopped(1) states 48312 partial of 49634 edges 76842 reduced 15794 violations 0 [] 90s
+MIN-RENEW small(1, 1, acks extensions) states 41652 partial of 45698 edges 87359 reduced 13907 violations 0 [] 90s
+MIN-RENEW twoWorkers(1, 0, to process(0) from system : sigkill) states 8783 complete edges 13791 reduced 2022 violations 0 [] 14s
+walk MINMAX stopped(1) states 40017 partial of 62831 edges 70615 reduced 18659 violations 0 [] 123s
+walk MINMAX killed(1) states 43463 partial of 65154 edges 71855 reduced 21375 violations 0 [] 124s
+MIN lost(1, 60005) states 2234 complete edges 3413 reduced 636 violations 0 [] 3s
+MIN lost(2, 60005) states 7938 complete edges 11397 reduced 2577 violations 0 [] 8s
+walk MINMAX poison(inf) states 42079 partial of 63224 edges 63420 reduced 24078 violations 0 [] 124s
+MIN lost(3, 70055) states 32561 complete edges 45405 reduced 11093 violations 0 [] 44s
+MIN starting(5102, offline, 0) states 13695 complete edges 47123 reduced 426 violations 0 [] 23s
+MINMAX starting(5102, offline, 0) states 47319 partial of 50186 edges 165326 reduced 2200 violations 0 [] 90s
+MIN starting(5102, sigterm, 1) states 57329 partial of 61596 edges 261101 reduced 622 violations 0 [] 90s
+MINMAX starting(5102, sigterm, 1) states 43414 partial of 51998 edges 167682 reduced 1833 violations 0 [] 90s
+MIN starting(5101, offline, 1) states 53119 partial of 53402 edges 193340 reduced 987 violations 0 [] 90s
+MINMAX starting(5101, offline, 1) states 48515 partial of 53315 edges 188390 reduced 1257 violations 0 [] 90s
+MIN starting(5103, sigkill, 1) states 13245 complete edges 43601 reduced 390 violations 0 [] 18s
+MINMAX starting(5103, sigkill, 1) states 51449 partial of 51921 edges 156521 reduced 2534 violations 0 [] 90s
+MIN starting(5060, setupFailed, 1) states 5399 complete edges 15873 reduced 230 violations 0 [] 6s
+MIN starting(5050, setupFailed, 0) states 537 complete edges 987 reduced 50 violations 0 [] 0s
+MINMAX starting(5060, setupFailed, 1) states 52233 partial of 57102 edges 143915 reduced 8137 violations 0 [] 90s
+MINMAX starting(5050, setupFailed, 0) states 2562 complete edges 5826 reduced 231 violations 0 [] 3s
+MIN starting(5100, setupFailed, 1) states 18145 complete edges 58405 reduced 568 violations 0 [] 25s
+MINMAX starting(5100, setupFailed, 1) states 50856 partial of 51490 edges 134346 reduced 5852 violations 0 [] 90s
+MIN starting(5102, setupFailed, 0) states 9361 complete edges 32391 reduced 286 violations 0 [] 16s
+MINMAX starting(5102, setupFailed, 0) states 54926 partial of 55419 edges 168446 reduced 4962 violations 0 [] 90s
+MIN starting(5050, sigterm, 1) states 5605 complete edges 16399 reduced 232 violations 0 [] 6s
+MINMAX starting(5050, sigterm, 1) states 56943 partial of 63067 edges 164788 reduced 8536 violations 0 [] 90s
+MIN-RENEW slow(2, extensions, 1, nil) states 40798 partial of 46382 edges 105417 reduced 13513 violations 0 [] 90s
+MIN-RENEW slowStopped states 56312 partial of 56884 edges 134215 reduced 12988 violations 0 [] 90s
+MIN newTopic(1, 1) states 2542 complete edges 5535 reduced 221 violations 0 [] 2s
+MIN newTopic(200, 1) states 536 complete edges 859 reduced 108 violations 0 [] 0s
+MINMAX newTopic(1, 1) states 85530 partial of 92860 edges 174715 reduced 20588 violations 0 [] 90s
+MINMAX newTopic(200, 1) states 65311 partial of 69427 edges 133970 reduced 14251 violations 0 [] 90s
+MIN deadLetters(3, 7, noRetryPolicy) states 1033 complete edges 1411 reduced 313 violations 0 [] 1s
+MIN deadLetters(3, 7, retryPolicy(10000, 600000)) states 27262 complete edges 37371 reduced 12857 violations 0 [] 39s
+MIN-RENEW deadLetters(3, 7, noRetryPolicy) states 1643 complete edges 2381 reduced 698 violations 0 [] 2s
+MIN-RENEW deadLetters(3, 7, retryPolicy(10000, 600000)) states 65036 partial of 67185 edges 97098 reduced 37801 violations 0 [] 90s
+MINMAX deadLetters(3, 7, retryPolicy(10000, 600000)) states 57415 partial of 58664 edges 80153 reduced 24463 violations 0 [] 90s
+MINMAX deadLetters(3, 7, noRetryPolicy) states 54306 partial of 55806 edges 77607 reduced 18367 violations 0 [] 90s
+MIN limited(1, 0) states 370 complete edges 515 reduced 92 violations 0 [] 0s
+MIN limited(1000, 1) states 13336 complete edges 16746 reduced 4955 violations 0 [] 13s
+MIN init states 30788 partial of 32642 edges 95360 reduced 2374 violations 0 [] 90s
+MIN-AT-ONCE twoWorkers(0, 0, nil) states 475 complete edges 760 reduced 98 violations 0 [] 1s
+MIN-AT-ONCE limited(1, 1) states 6678 complete edges 8378 reduced 2481 violations 0 [] 6s
+MIN-AT-ONCE onlyRetention(600000, retryPolicy(10000, 600000)) states 7949 complete edges 8470 reduced 4859 violations 0 [] 8s
+walk MINMAX limited(1, 1) states 64927 partial of 65477 edges 87617 reduced 22694 violations 0 [] 122s
+walk MINMAX init states 22839 partial of 42783 edges 43704 reduced 14076 violations 0 [] 123s
+walk MIN small(0, 1, acks) states 6619 partial of 6857 edges 13914 reduced 1417 violations 0 [] 120s
+MIN twoSlow(71995) states 629 complete edges 1124 reduced 132 violations 0 [] 1s
+MIN twoSlow(71994) states 378 complete edges 524 reduced 105 violations 0 [] 0s
+MIN whileStarting(102, sigterm) states 27471 complete edges 93621 reduced 1067 violations 0 [] 35s
+MIN whileStarting(102, sigkill) states 25947 complete edges 87266 reduced 992 violations 0 [] 42s
+MIN stopped(1) states 45364 partial of 48023 edges 168030 reduced 1392 violations 0 [] 90s
+MIN killed(1) states 48704 complete edges 126564 reduced 4347 violations 0 [] 89s
+MIN poison(1) states 44411 partial of 44903 edges 153802 reduced 1227 violations 0 [] 90s
+MIN small(1, 0, nothing) states 39152 complete edges 70646 reduced 10294 violations 0 [] 70s
+MINMAX small(0, 1, acks) states 33637 partial of 41860 edges 136459 reduced 1954 violations 0 [] 90s
+MIN starting(5000, sigkill, 2) states 31349 complete edges 101935 reduced 926 violations 0 [] 44s
+MIN poisonOther(inf) states 26125 complete edges 62598 reduced 3953 violations 0 [] 35s
+MINMAX poisonOther(0) states 40318 partial of 43201 edges 122132 reduced 2540 violations 0 [] 90s

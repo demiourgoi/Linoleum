@@ -1,0 +1,21 @@
+rew in SIGTERM : runs(1000, 0) .          (100 ms to 2 s for each message; 6 min)
+  some message twice               0.795    [0.769, 0.819]
+  messages twice, of 10            1.020    [0.979, 1.061]
+  all processed                    1.000    [0.996, 1.000]
+  seconds until the second time   15.5      [15.3, 15.8]
+  runs that got stuck              0
+
+rew in SIGTERM-SHORT : runs(1000, 0) .    (10 to 50 ms for each message; 7 min)
+  some message twice               0.024    [0.016, 0.035]
+  messages twice, of 10            0.024    [0.016, 0.035]
+  all processed                    1.000    [0.996, 1.000]
+  seconds until the second time   13.4      [12.1, 14.7]    (only 24 values)
+  runs that got stuck              0
+
+The same as the first one, with another order between simultaneous events and
+other random numbers: runs(1000, 2000000)
+  some message twice               0.776    [0.749, 0.801]
+  messages twice, of 10            0.981    [0.940, 1.022]
+  all processed                    1.000    [0.996, 1.000]
+  seconds until the second time   15.4      [15.1, 15.6]
+  runs that got stuck              0

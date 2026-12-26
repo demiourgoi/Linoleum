@@ -77,7 +77,34 @@ omod PUBSUB-DATA is
 
  *** Identifiers
  sorts PublisherId TopicName SubscriptionName ClientId WorkerId HandlerId ProcessId .
+ sorts Interval Seed .
+ sort MaybeTime .
+ sort RetryPolicy .
+ sort Cond .
+ sorts Publication PubList .
+ sort SubSet .
+ sorts LeaseState Entry Backlog .
+ sorts Held HeldQueue .
+ sorts Drop DropSet .
+ sorts ErrorKind ErrorKindSet .
+ sort WorkerStatus .
+ sorts Event Log .
+ sort ClientMode .
+ sort ClientSet .
+ sort ProcessStatus .
+ sort RestartPolicy .
  subsorts PublisherId TopicName SubscriptionName ClientId WorkerId HandlerId ProcessId < Oid .
+ subsort Nat < MaybeTime .
+ subsort Filter < Cond .
+ subsort Publication < PubList .
+ subsort SubscriptionName < SubSet .
+ subsort Entry < Backlog .
+ subsort Held < HeldQueue .
+ subsort Drop < DropSet .
+ subsort ErrorKind < ErrorKindSet .
+ subsort Event < Log .
+ subsort ClientId < ClientSet .
+ subsort Interval < RestartPolicy .
 
  op publisher : Nat -> PublisherId [ctor] .
  op topic : Nat -> TopicName [ctor] .
@@ -90,24 +117,126 @@ omod PUBSUB-DATA is
 
  *** Payload that cannot be decoded as JSON by the worker
  op corrupt : -> Value [ctor] .
+
  *** Payload that is not even UTF-8
  op notUtf8 : -> Value [ctor] .
 
- vars J : JSON .
- var  F : Filter .
- vars C C' : Cond .
- vars D A MID : Value .
+ *** Durations: interval of milliseconds and how to pick a value in it
+ op between : Nat Nat -> Interval [ctor] .
+ op fixed : -> Seed [ctor] .
+ op seed : Nat -> Seed [ctor] .
+
+ *** Earliest timestamp of a set of pending events (if any)
+ op noEvent : -> MaybeTime [ctor] .
+
+ *** Retry policy of a subscription (minimum_backoff, maximum_backoff in ms)
+ op noRetryPolicy : -> RetryPolicy [ctor] .
+ op retryPolicy : Nat Nat -> RetryPolicy [ctor] .
+
+ *** Conditions over message attributes. Filters come from JSON-OPS;
+ *** noFilter accepts everything, never accepts nothing and inherit is
+ *** used by handlers to fall back to the global FILTER_SUBS_BY.
+ op never : -> Cond [ctor] .
+ op inherit : -> Cond [ctor] .
+
+ *** rele.publish(topic, data, **attrs) at the given time
+ op pub : TopicName Value Value Nat -> Publication [ctor] .
+ op noPubs : -> PubList [ctor] .
+ op _;_ : PubList PubList -> PubList [ctor assoc id: noPubs] .
+
+ *** Subscriptions attached to a topic
+ op noSubs : -> SubSet [ctor] .
+ op __ : SubSet SubSet -> SubSet [ctor assoc comm id: noSubs] .
+
+ *** Backlog of a subscription: messages waiting to be acknowledged, with
+ *** the number of times each one has been delivered (delivery_attempt)
+ ***  - available: can be pulled now
+ ***  - waiting(T): redelivery not before T (retry policy backoff)
+ ***  - leased(T): delivered; Pub/Sub redelivers it at T unless acked
+ op available : -> LeaseState [ctor] .
+ op waiting : Nat -> LeaseState [ctor] .
+ op leased : Nat -> LeaseState [ctor] .
+ op [_,_,_] : JSON LeaseState Nat -> Entry [ctor] .
+ op noEntries : -> Backlog [ctor] .
+ op __ : Backlog Backlog -> Backlog [ctor assoc comm id: noEntries] .
+
+ *** Messages received by a client and waiting for a thread:
+ *** held(message, delivery attempt, time of arrival at the client)
+ op held : JSON Nat Nat -> Held [ctor] .
+ op noHeld : -> HeldQueue [ctor] .
+ op _;_ : HeldQueue HeldQueue -> HeldQueue [ctor assoc id: noHeld] .
+
+ *** Times at which the client will drop (stop leasing) messages whose
+ *** handler failed: they occupy flow control until then.
+ *** drop(time, messageId, delivery attempt)
+ op drop : Nat Value Nat -> Drop [ctor] .
+ op noDrops : -> DropSet [ctor] .
+ op __ : DropSet DropSet -> DropSet [ctor assoc comm id: noDrops] .
+
+ *** Kinds of exception raised by handlers (transient: retrying may fix
+ *** it, e.g. a connection error; unrecoverable: UnrecoverableException),
+ *** and the set of kinds that the application retries with a NACK
+ ops transient unrecoverable : -> ErrorKind [ctor] .
+ op noKinds : -> ErrorKindSet [ctor] .
+ op __ : ErrorKindSet ErrorKindSet -> ErrorKindSet [ctor assoc comm id: noKinds] .
+
+ *** Threads of a client (THREADS_PER_SUBSCRIPTION):
+ *** busy(message, delivery attempt, arrival at the client, start, end)
+ op idle : -> WorkerStatus [ctor] .
+ op busy : JSON Nat Nat Nat Nat -> WorkerStatus [ctor] .
+
+ *** What happened when a handler got a message (used by properties and,
+ *** later, to produce traces for Linoleum). Events carry the messageId,
+ *** the attributes, the delivery attempt and the start and end times.
+ ***  - escaped: the exception was not caught by Relé (payload not UTF-8)
+ ***  - interrupted: the process was killed while the handler was running
+ ops processed failed unrecoverable filtered undecodable escaped interrupted
+     : Value Value Nat Nat Nat -> Event [ctor] .
+ op noEvents : -> Log [ctor] .
+ op _|_ : Log Log -> Log [ctor assoc comm id: noEvents] .
+
+ *** State of a subscriber client
+ ***  - streaming: normal operation
+ ***  - finishing: no more pulls, but queued messages are run and acked
+ ***  - closed: no more pulls, and neither acks nor nacks are sent
+ ops streaming finishing closed : -> ClientMode [ctor] .
+
+ op noClients : -> ClientSet [ctor] .
+ op _&_ : ClientSet ClientSet -> ClientSet [ctor assoc comm id: noClients] .
+
+ *** State of a worker process
+ ***  - up
+ ***  - failing(CL, T): an exception escaped from client CL; Relé notices at T
+ ***  - draining(T): waiting for the running handlers, until T at the latest
+ ***  - down(T): ended; it starts again at T
+ *** where T is noEvent if there is no such time
+ op up : -> ProcessStatus [ctor] .
+ op failing : ClientId Nat -> ProcessStatus [ctor] .
+ op draining : MaybeTime -> ProcessStatus [ctor] .
+ op down : MaybeTime -> ProcessStatus [ctor] .
+
+ *** How long it takes to start the process again, if it is started at all
+ op never : -> RestartPolicy [ctor] .
+
+ *** at most N times, to keep the state space finite when a message ends the
+ *** process every time it is delivered
+ op atMost : Nat Interval -> RestartPolicy [ctor] .
+
  vars N L H T Min Max : Nat .
+ var  EKS : ErrorKindSet .
+ var  R : RestartPolicy .
+ vars D A MID : Value .
+ var  EK : ErrorKind .
+ var  M : MaybeTime .
+ var  I : Interval .
+ vars C C' : Cond .
+ var  F : Filter .
+ var  J : JSON .
+ var  S : Seed .
 
  ************
  *** Time ***
  ************
-
- *** Durations: interval of milliseconds and how to pick a value in it
- sorts Interval Seed .
- op between : Nat Nat -> Interval [ctor] .
- op fixed : -> Seed [ctor] .
- op seed : Nat -> Seed [ctor] .
 
  op sample : Interval Seed -> Nat .
  eq sample(between(L, H), fixed) = L .
@@ -117,19 +246,9 @@ omod PUBSUB-DATA is
  eq next(fixed) = fixed .
  eq next(seed(N)) = seed(s N) .
 
- *** Earliest timestamp of a set of pending events (if any)
- sort MaybeTime .
- subsort Nat < MaybeTime .
- op noEvent : -> MaybeTime [ctor] .
-
  op earliest : MaybeTime MaybeTime -> MaybeTime [comm] .
- eq earliest(noEvent, M:MaybeTime) = M:MaybeTime .
+ eq earliest(noEvent, M) = M .
  eq earliest(L, H) = min(L, H) .
-
- *** Retry policy of a subscription (minimum_backoff, maximum_backoff in ms)
- sort RetryPolicy .
- op noRetryPolicy : -> RetryPolicy [ctor] .
- op retryPolicy : Nat Nat -> RetryPolicy [ctor] .
 
  *** Delay before redelivering a message already delivered N times
  op backoff : RetryPolicy Nat -> Nat .
@@ -140,14 +259,6 @@ omod PUBSUB-DATA is
  *** Messages ***
  *****************
 
- *** Conditions over message attributes. Filters come from JSON-OPS;
- *** noFilter accepts everything, never accepts nothing and inherit is
- *** used by handlers to fall back to the global FILTER_SUBS_BY.
- sort Cond .
- subsort Filter < Cond .
- op never : -> Cond [ctor] .
- op inherit : -> Cond [ctor] .
-
  op holds : JSON Cond -> Bool .
  eq holds(J, F) = evalAttributes(J, F) .
  eq holds(J, never) = false .
@@ -156,19 +267,6 @@ omod PUBSUB-DATA is
  op effective : Cond Cond -> Cond .
  eq effective(inherit, C') = C' .
  eq effective(C, C') = C [owise] .
-
- *** rele.publish(topic, data, **attrs) at the given time
- sorts Publication PubList .
- subsort Publication < PubList .
- op pub : TopicName Value Value Nat -> Publication [ctor] .
- op noPubs : -> PubList [ctor] .
- op _;_ : PubList PubList -> PubList [ctor assoc id: noPubs] .
-
- *** Subscriptions attached to a topic
- sort SubSet .
- subsort SubscriptionName < SubSet .
- op noSubs : -> SubSet [ctor] .
- op __ : SubSet SubSet -> SubSet [ctor assoc comm id: noSubs] .
 
  *** Message as delivered by Pub/Sub; the messageId and the publishTime
  *** are assigned by the topic
@@ -187,128 +285,43 @@ omod PUBSUB-DATA is
  op data : JSON -> Value .
  eq data(J) = J . ("message" . "data") .
 
- *** Backlog of a subscription: messages waiting to be acknowledged, with
- *** the number of times each one has been delivered (delivery_attempt)
- ***  - available: can be pulled now
- ***  - waiting(T): redelivery not before T (retry policy backoff)
- ***  - leased(T): delivered; Pub/Sub redelivers it at T unless acked
- sorts LeaseState Entry Backlog .
- subsort Entry < Backlog .
- op available : -> LeaseState [ctor] .
- op waiting : Nat -> LeaseState [ctor] .
- op leased : Nat -> LeaseState [ctor] .
- op [_,_,_] : JSON LeaseState Nat -> Entry [ctor] .
- op noEntries : -> Backlog [ctor] .
- op __ : Backlog Backlog -> Backlog [ctor assoc comm id: noEntries] .
-
- *** Messages received by a client and waiting for a thread:
- *** held(message, delivery attempt, time of arrival at the client)
- sorts Held HeldQueue .
- subsort Held < HeldQueue .
- op held : JSON Nat Nat -> Held [ctor] .
- op noHeld : -> HeldQueue [ctor] .
- op _;_ : HeldQueue HeldQueue -> HeldQueue [ctor assoc id: noHeld] .
-
- *** Times at which the client will drop (stop leasing) messages whose
- *** handler failed: they occupy flow control until then.
- *** drop(time, messageId, delivery attempt)
- sorts Drop DropSet .
- subsort Drop < DropSet .
- op drop : Nat Value Nat -> Drop [ctor] .
- op noDrops : -> DropSet [ctor] .
- op __ : DropSet DropSet -> DropSet [ctor assoc comm id: noDrops] .
-
- *** Kinds of exception raised by handlers (transient: retrying may fix
- *** it, e.g. a connection error; unrecoverable: UnrecoverableException),
- *** and the set of kinds that the application retries with a NACK
- sorts ErrorKind ErrorKindSet .
- subsort ErrorKind < ErrorKindSet .
- ops transient unrecoverable : -> ErrorKind [ctor] .
- op noKinds : -> ErrorKindSet [ctor] .
- op __ : ErrorKindSet ErrorKindSet -> ErrorKindSet [ctor assoc comm id: noKinds] .
-
  op _in_ : ErrorKind ErrorKindSet -> Bool .
- eq EK:ErrorKind in EK:ErrorKind EKS:ErrorKindSet = true .
- eq EK:ErrorKind in EKS:ErrorKindSet = false [owise] .
-
- *** Threads of a client (THREADS_PER_SUBSCRIPTION):
- *** busy(message, delivery attempt, arrival at the client, start, end)
- sort WorkerStatus .
- op idle : -> WorkerStatus [ctor] .
- op busy : JSON Nat Nat Nat Nat -> WorkerStatus [ctor] .
-
- *** What happened when a handler got a message (used by properties and,
- *** later, to produce traces for Linoleum). Events carry the messageId,
- *** the attributes, the delivery attempt and the start and end times.
- sorts Event Log .
- subsort Event < Log .
- ***  - escaped: the exception was not caught by Relé (payload not UTF-8)
- ***  - interrupted: the process was killed while the handler was running
- ops processed failed unrecoverable filtered undecodable escaped interrupted
-     : Value Value Nat Nat Nat -> Event [ctor] .
- op noEvents : -> Log [ctor] .
- op _|_ : Log Log -> Log [ctor assoc comm id: noEvents] .
+ eq EK in EK EKS = true .
+ eq EK in EKS = false [owise] .
 
  *************************
  *** Worker processes ***
  *************************
 
- *** State of a subscriber client
- ***  - streaming: normal operation
- ***  - finishing: no more pulls, but queued messages are run and acked
- ***  - closed: no more pulls, and neither acks nor nacks are sent
- sort ClientMode .
- ops streaming finishing closed : -> ClientMode [ctor] .
-
- sort ClientSet .
- subsort ClientId < ClientSet .
- op noClients : -> ClientSet [ctor] .
- op _&_ : ClientSet ClientSet -> ClientSet [ctor assoc comm id: noClients] .
-
- *** State of a worker process
- ***  - up
- ***  - failing(CL, T): an exception escaped from client CL; Relé notices at T
- ***  - draining(T): waiting for the running handlers, until T at the latest
- ***  - down(T): ended; it starts again at T
- *** where T is noEvent if there is no such time
- sort ProcessStatus .
- op up : -> ProcessStatus [ctor] .
- op failing : ClientId Nat -> ProcessStatus [ctor] .
- op draining : MaybeTime -> ProcessStatus [ctor] .
- op down : MaybeTime -> ProcessStatus [ctor] .
-
- *** How long it takes to start the process again, if it is started at all
- sort RestartPolicy .
- subsort Interval < RestartPolicy .
- op never : -> RestartPolicy [ctor] .
- *** at most N times, to keep the state space finite when a message ends the
- *** process every time it is delivered
- op atMost : Nat Interval -> RestartPolicy [ctor] .
-
  op restartAt : RestartPolicy Nat Seed -> MaybeTime .
- eq restartAt(never, T, S:Seed) = noEvent .
- eq restartAt(between(L, H), T, S:Seed) = T + sample(between(L, H), S:Seed) .
- eq restartAt(atMost(0, I:Interval), T, S:Seed) = noEvent .
- eq restartAt(atMost(s N, I:Interval), T, S:Seed) = T + sample(I:Interval, S:Seed) .
+ eq restartAt(never, T, S) = noEvent .
+ eq restartAt(between(L, H), T, S) = T + sample(between(L, H), S) .
+ eq restartAt(atMost(0, I), T, S) = noEvent .
+ eq restartAt(atMost(s N, I), T, S) = T + sample(I, S) .
 
  op afterRestart : RestartPolicy -> RestartPolicy .
- eq afterRestart(atMost(s N, I:Interval)) = atMost(N, I:Interval) .
- eq afterRestart(R:RestartPolicy) = R:RestartPolicy [owise] .
+ eq afterRestart(atMost(s N, I)) = atMost(N, I) .
+ eq afterRestart(R) = R [owise] .
 endom
 
 omod PUBSUB-SYNTAX is
  pr PUBSUB-DATA .
 
+ sort System .
+
  class Publisher | outbox : PubList .
  class Topic | subscriptions : SubSet, nextId : Nat .
+
  *** Pub/Sub subscription (backend_filter_by and retry_policy are set here)
  class Subscription | backendFilter : Cond, retryPolicy : RetryPolicy,
                       backlog : Backlog .
+
  *** Relé @sub handler: client-side filter_by, the messages it considers
  *** incompatible (it raises UnrecoverableException on them) and how long
  *** it takes to run
  class Handler | subscription : SubscriptionName, filter : Cond,
                  incompatible : Cond, duration : Interval, log : Log .
+
  *** Subscriber client of a worker process (google-cloud-pubsub streaming
  *** pull): it accepts messages as long as it leases fewer than maxMessages,
  *** that is FlowControl.max_messages, 1000 by default, not configurable in Relé;
@@ -320,6 +333,7 @@ omod PUBSUB-SYNTAX is
  class Client | subscription : SubscriptionName, queue : HeldQueue,
                 maxMessages : Nat, inFlight : Nat, drops : DropSet,
                 extensionDeadline : Nat, mode : ClientMode .
+
  *** Worker process: Relé runs one client per subscription in each process.
  *** stops and kills are the remaining number of stops (SIGTERM) and of
  *** kills (SIGKILL); gracePeriod is the time (ms) between a stop and its kill;
@@ -328,12 +342,14 @@ omod PUBSUB-SYNTAX is
                  stops : Nat, kills : Nat, gracePeriod : Nat,
                  checkInterval : Interval, restart : RestartPolicy, crashes : Nat .
  class Worker | client : ClientId, status : WorkerStatus .
+
  *** Global Relé settings: FILTER_SUBS_BY, UnrecoverableMiddleWare in
  *** MIDDLEWARE, the retry policy of the application (kinds of exception
  *** it NACKs; noKinds for Relé alone), ACK_DEADLINE and the
  *** max_lease_duration of the client, both in ms
  class Rele | filterSubsBy : Cond, unrecoverableMiddleware : Bool,
               retryOn : ErrorKindSet, ackDeadline : Nat, maxLease : Nat .
+
  *** Environment: remaining number of faults and the weight of each kind of
  *** fault (used by umaudemc --assign metadata; ignored by model checking),
  *** network latencies, time spent by Relé on messages that do not reach
@@ -348,58 +364,100 @@ omod PUBSUB-SYNTAX is
 
  msg toTopic : TopicName Value Value -> Msg [ctor] .
  msg toSub : SubscriptionName JSON -> Msg [ctor] .
+
  *** ack(subscription, messageId, delivery attempt being acked)
  msg ack : SubscriptionName Value Nat -> Msg [ctor] .
+
  *** nack(subscription, messageId, delivery attempt being nacked)
  msg nack : SubscriptionName Value Nat -> Msg [ctor] .
+
  *** The client stops extending the lease of a delivery, which then expires
  *** at the given time at the latest
  msg stopExtending : SubscriptionName Value Nat Nat -> Msg [ctor] .
+
  *** Message that will be received at the given time
  op _at_ : Msg Nat -> Msg [ctor] .
 
  *** The whole system, needed to see every pending event when time advances
- sort System .
  op {_} : Configuration -> System [ctor] .
 endom
 
 omod PUBSUB-SEMANTICS is
  pr PUBSUB-SYNTAX .
 
- var  P : PublisherId .
- var  TN : TopicName .
+ vars IF MM TR ED N K T T' T0 T1 AD ML : Nat .
  var  SN : SubscriptionName .
- var  SS : SubSet .
- var  W : WorkerId .
- var  CL : ClientId .
- var  HQ : HeldQueue .
- var  DR : DropSet .
- vars IF MM TR ED : Nat .
- var  RK : ErrorKindSet .
- vars U NT : Bool .
- var  H : HandlerId .
- var  PL : PubList .
- var  B : Backlog .
- var  J : JSON .
- vars D A MID : Value .
- vars C G I : Cond .
- var  L : Log .
- var  M : Bool .
- vars N K T T' T0 T1 AD ML : Nat .
- var  R : Float .
- var  RP : RetryPolicy .
- vars DI DI' : Interval .
- var  S : Seed .
  var  CF : Configuration .
- var  MS : Msg .
- var  O : Object .
+ vars CS CS' : ClientSet .
+ var  ST : ProcessStatus .
+ var  RS : RestartPolicy .
+ var  RK : ErrorKindSet .
+ vars DI DI' : Interval .
+ var  RP : RetryPolicy .
+ var  P : PublisherId .
+ vars D A MID : Value .
  var  LS : LeaseState .
  var  CM : ClientMode .
- vars CS CS' : ClientSet .
+ var  TN : TopicName .
+ var  HQ : HeldQueue .
  var  PR : ProcessId .
- var  ST : ProcessStatus .
  var  MT : MaybeTime .
- var  RS : RestartPolicy .
+ var  CL : ClientId .
+ vars U NT M : Bool .
+ var  H : HandlerId .
+ var  W : WorkerId .
+ var  DR : DropSet .
+ var  PL : PubList .
+ vars C G I : Cond .
+ var  SS : SubSet .
+ var  B : Backlog .
+ var  O : Object .
+ var  R : Float .
+ var  J : JSON .
+ var  S : Seed .
+ var  MS : Msg .
+ var  L : Log .
+
+ *** Scheduled messages are received when their time comes
+ ceq (MS at T) < clock : Clock | now : T' >
+   = MS < clock : Clock | now : T' >
+  if T <= T' .
+
+ *** Expired leases: the message will be redelivered after the backoff
+ ceq < SN : Subscription | retryPolicy : RP, backlog : B [J, leased(T), N] >
+     < clock : Clock | now : T' >
+   = < SN : Subscription | retryPolicy : RP, backlog : B [J, waiting(T + backoff(RP, N)), N] >
+     < clock : Clock | now : T' >
+  if T <= T' .
+
+ ceq < SN : Subscription | backlog : B [J, waiting(T), N] >
+     < clock : Clock | now : T' >
+   = < SN : Subscription | backlog : B [J, available, N] >
+     < clock : Clock | now : T' >
+  if T <= T' .
+
+ *** The client stops leasing a failed message after max_lease_duration
+ ceq < CL : Client | inFlight : s IF, drops : DR drop(T, MID, N) >
+     < clock : Clock | now : T' >
+   = < CL : Client | inFlight : IF, drops : DR >
+     < clock : Clock | now : T' >
+  if T <= T' .
+
+ *** Internal Pub/Sub steps are instantaneous (equations)
+ eq toTopic(TN, D, A)
+    < TN : Topic | subscriptions : SS, nextId : N >
+    < clock : Clock | now : T >
+  = < TN : Topic | subscriptions : SS, nextId : s N >
+    < clock : Clock | >
+    fanout(SS, envelope(N, D, A, T)) .
+
+ eq stopExtending(SN, MID, N, T)
+    < SN : Subscription | backlog : B >
+  = < SN : Subscription | backlog : shorten(B, MID, N, T) > .
+
+ eq toSub(SN, J)
+    < SN : Subscription | backendFilter : C, backlog : B >
+  = < SN : Subscription | backendFilter : C, backlog : admit(J, C, B) > .
 
  op fanout : SubSet JSON -> Configuration .
  eq fanout(noSubs, J) = none .
@@ -437,31 +495,6 @@ omod PUBSUB-SEMANTICS is
  ********************
  *** Time advance ***
  ********************
-
- *** Scheduled messages are received when their time comes
- ceq (MS at T) < clock : Clock | now : T' >
-   = MS < clock : Clock | now : T' >
-  if T <= T' .
-
- *** Expired leases: the message will be redelivered after the backoff
- ceq < SN : Subscription | retryPolicy : RP, backlog : B [J, leased(T), N] >
-     < clock : Clock | now : T' >
-   = < SN : Subscription | retryPolicy : RP, backlog : B [J, waiting(T + backoff(RP, N)), N] >
-     < clock : Clock | now : T' >
-  if T <= T' .
-
- ceq < SN : Subscription | backlog : B [J, waiting(T), N] >
-     < clock : Clock | now : T' >
-   = < SN : Subscription | backlog : B [J, available, N] >
-     < clock : Clock | now : T' >
-  if T <= T' .
-
- *** The client stops leasing a failed message after max_lease_duration
- ceq < CL : Client | inFlight : s IF, drops : DR drop(T, MID, N) >
-     < clock : Clock | now : T' >
-   = < CL : Client | inFlight : IF, drops : DR >
-     < clock : Clock | now : T' >
-  if T <= T' .
 
  *** Earliest pending event
  op nextEvent : Configuration -> MaybeTime .
@@ -516,6 +549,101 @@ omod PUBSUB-SEMANTICS is
  eq urgent(nack(SN, MID, N) CF, T') = true .
  eq urgent(CF, T') = false [owise] .
 
+ *** Sending an ack: it reaches Pub/Sub after the ack latency
+ *** The client stops extending the lease at once, so if the ack is lost
+ *** the lease expires after the extension deadline ED
+ op sendAck : SubscriptionName JSON Nat Nat Interval Seed Nat -> Configuration .
+ eq sendAck(SN, J, N, T, DI, S, ED)
+  = (ack(SN, msgId(J), N) at (T + sample(DI, S)))
+    stopExtending(SN, msgId(J), N, T + ED) .
+
+ *** Sending a NACK (from a custom middleware): same latency as an ack
+ op sendNack : SubscriptionName JSON Nat Nat Interval Seed -> Msg .
+ eq sendNack(SN, J, N, T, DI, S) = nack(SN, msgId(J), N) at (T + sample(DI, S)) .
+
+ *** A closed client sends nothing
+ op send : ClientMode Configuration -> Configuration .
+ eq send(closed, CF) = none .
+ eq send(CM, CF) = CF [owise] .
+
+ op isDown : ProcessStatus -> Bool .
+ eq isDown(down(MT)) = true .
+ eq isDown(ST) = false [owise] .
+
+ *** Do the clients have neither running handlers nor queued messages?
+ op allIdle : ClientSet Configuration -> Bool .
+ ceq allIdle(CL & CS, < CL : Client | queue : HQ > CF) = false if HQ =/= noHeld .
+ eq allIdle(CL & CS, < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) > CF) = false .
+ eq allIdle(CS, CF) = true [owise] .
+
+ *** Closing clients at time T: queued messages are NACKed (they arrive
+ *** after K ms) and no lease is extended any more
+ op close : ClientSet Nat Nat Configuration -> Configuration .
+ eq close(noClients, T, K, CF) = CF .
+ eq close(CL & CS, T, K, < CL : Client | subscription : SN, queue : HQ, inFlight : IF,
+                                       drops : DR, extensionDeadline : ED > CF)
+  = close(CS, T, K, < CL : Client | queue : noHeld, drops : noDrops, mode : closed,
+                                    inFlight : sd(IF, size(HQ) + size(DR)) >
+                    nackAll(SN, HQ, T + K) expireRunning(CL, SN, T + ED, CF)
+                    expireFailed(SN, DR, T + ED) CF) .
+
+ op finish : ClientSet Configuration -> Configuration .
+ eq finish(noClients, CF) = CF .
+ eq finish(CL & CS, < CL : Client | > CF)
+  = finish(CS, < CL : Client | mode : finishing > CF) .
+
+ *** Killing: running handlers are interrupted and nothing is sent
+ op kill : ClientSet Nat Configuration -> Configuration .
+ eq kill(noClients, T, CF) = CF .
+ eq kill(CL & CS, T, < CL : Client | subscription : SN, queue : HQ, drops : DR,
+                                   extensionDeadline : ED > CF)
+  = kill(CS, T, < CL : Client | queue : noHeld, drops : noDrops, mode : closed, inFlight : 0 >
+                expireQueued(SN, HQ, T + ED) expireRunning(CL, SN, T + ED, CF)
+                expireFailed(SN, DR, T + ED) interrupt(CL, SN, T, CF)) .
+
+ op interrupt : ClientId SubscriptionName Nat Configuration -> Configuration .
+ eq interrupt(CL, SN, T, < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
+                         < H : Handler | subscription : SN, log : L > CF)
+  = interrupt(CL, SN, T, < W : Worker | status : idle >
+                         < H : Handler | log : L | interrupted(msgId(J), attributes(J), N, T0, T) > CF) .
+ eq interrupt(CL, SN, T, CF) = CF [owise] .
+
+ *** New clients when the process starts again
+ op open : ClientSet Configuration -> Configuration .
+ eq open(noClients, CF) = CF .
+ eq open(CL & CS, < CL : Client | > CF)
+  = open(CS, < CL : Client | queue : noHeld, inFlight : 0, drops : noDrops,
+                             mode : streaming > CF) .
+
+ op size : HeldQueue -> Nat .
+ eq size(noHeld) = 0 .
+ eq size(held(J, N, TR) ; HQ) = s size(HQ) .
+
+ op size : DropSet -> Nat .
+ eq size(noDrops) = 0 .
+ eq size(drop(T, MID, N) DR) = s size(DR) .
+
+ *** Messages for Pub/Sub about the deliveries of a client: NACKs that
+ *** arrive at T, or leases that expire at T
+ op nackAll : SubscriptionName HeldQueue Nat -> Configuration .
+ eq nackAll(SN, noHeld, T) = none .
+ eq nackAll(SN, held(J, N, TR) ; HQ, T) = (nack(SN, msgId(J), N) at T) nackAll(SN, HQ, T) .
+
+ op expireQueued : SubscriptionName HeldQueue Nat -> Configuration .
+ eq expireQueued(SN, noHeld, T) = none .
+ eq expireQueued(SN, held(J, N, TR) ; HQ, T)
+  = stopExtending(SN, msgId(J), N, T) expireQueued(SN, HQ, T) .
+
+ op expireFailed : SubscriptionName DropSet Nat -> Configuration .
+ eq expireFailed(SN, noDrops, T) = none .
+ eq expireFailed(SN, drop(T', MID, N) DR, T)
+  = stopExtending(SN, MID, N, T) expireFailed(SN, DR, T) .
+
+ op expireRunning : ClientId SubscriptionName Nat Configuration -> Configuration .
+ eq expireRunning(CL, SN, T, < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) > CF)
+  = stopExtending(SN, msgId(J), N, T) expireRunning(CL, SN, T, CF) .
+ eq expireRunning(CL, SN, T, CF) = none [owise] .
+
  crl [tick] :
      { < clock : Clock | now : T > CF }
   => { < clock : Clock | now : T' > CF }
@@ -536,22 +664,6 @@ omod PUBSUB-SEMANTICS is
      < clock : Clock | >
      (toTopic(TN, D, add(A, "published_at", v(string(T', 10)))) at (T' + sample(DI, S)))
   if T <= T' .
-
- *** Internal Pub/Sub steps are instantaneous (equations)
- eq toTopic(TN, D, A)
-    < TN : Topic | subscriptions : SS, nextId : N >
-    < clock : Clock | now : T >
-  = < TN : Topic | subscriptions : SS, nextId : s N >
-    < clock : Clock | >
-    fanout(SS, envelope(N, D, A, T)) .
-
- eq stopExtending(SN, MID, N, T)
-    < SN : Subscription | backlog : B >
-  = < SN : Subscription | backlog : shorten(B, MID, N, T) > .
-
- eq toSub(SN, J)
-    < SN : Subscription | backendFilter : C, backlog : B >
-  = < SN : Subscription | backendFilter : C, backlog : admit(J, C, B) > .
 
  *** Pub/Sub delivers any available message to any client of the
  *** subscription with room for it (it guarantees neither order nor which
@@ -602,23 +714,6 @@ omod PUBSUB-SEMANTICS is
  *****************************************
  *** Relé side (rele.subscription.Callback)
  *****************************************
-
- *** Sending an ack: it reaches Pub/Sub after the ack latency
- *** The client stops extending the lease at once, so if the ack is lost
- *** the lease expires after the extension deadline ED
- op sendAck : SubscriptionName JSON Nat Nat Interval Seed Nat -> Configuration .
- eq sendAck(SN, J, N, T, DI, S, ED)
-  = (ack(SN, msgId(J), N) at (T + sample(DI, S)))
-    stopExtending(SN, msgId(J), N, T + ED) .
-
- *** Sending a NACK (from a custom middleware): same latency as an ack
- op sendNack : SubscriptionName JSON Nat Nat Interval Seed -> Msg .
- eq sendNack(SN, J, N, T, DI, S) = nack(SN, msgId(J), N) at (T + sample(DI, S)) .
-
- *** A closed client sends nothing
- op send : ClientMode Configuration -> Configuration .
- eq send(closed, CF) = none .
- eq send(CM, CF) = CF [owise] .
 
  *** json.loads fails: the message is acked and lost
  crl [undecodable] :
@@ -780,83 +875,6 @@ omod PUBSUB-SEMANTICS is
        < clock : Clock | >
        open(CS, CF) }
   if T <= T' .
-
- op isDown : ProcessStatus -> Bool .
- eq isDown(down(MT)) = true .
- eq isDown(ST) = false [owise] .
-
- *** Do the clients have neither running handlers nor queued messages?
- op allIdle : ClientSet Configuration -> Bool .
- ceq allIdle(CL & CS, < CL : Client | queue : HQ > CF) = false if HQ =/= noHeld .
- eq allIdle(CL & CS, < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) > CF) = false .
- eq allIdle(CS, CF) = true [owise] .
-
- *** Closing clients at time T: queued messages are NACKed (they arrive
- *** after K ms) and no lease is extended any more
- op close : ClientSet Nat Nat Configuration -> Configuration .
- eq close(noClients, T, K, CF) = CF .
- eq close(CL & CS, T, K, < CL : Client | subscription : SN, queue : HQ, inFlight : IF,
-                                       drops : DR, extensionDeadline : ED > CF)
-  = close(CS, T, K, < CL : Client | queue : noHeld, drops : noDrops, mode : closed,
-                                    inFlight : sd(IF, size(HQ) + size(DR)) >
-                    nackAll(SN, HQ, T + K) expireRunning(CL, SN, T + ED, CF)
-                    expireFailed(SN, DR, T + ED) CF) .
-
- op finish : ClientSet Configuration -> Configuration .
- eq finish(noClients, CF) = CF .
- eq finish(CL & CS, < CL : Client | > CF)
-  = finish(CS, < CL : Client | mode : finishing > CF) .
-
- *** Killing: running handlers are interrupted and nothing is sent
- op kill : ClientSet Nat Configuration -> Configuration .
- eq kill(noClients, T, CF) = CF .
- eq kill(CL & CS, T, < CL : Client | subscription : SN, queue : HQ, drops : DR,
-                                   extensionDeadline : ED > CF)
-  = kill(CS, T, < CL : Client | queue : noHeld, drops : noDrops, mode : closed, inFlight : 0 >
-                expireQueued(SN, HQ, T + ED) expireRunning(CL, SN, T + ED, CF)
-                expireFailed(SN, DR, T + ED) interrupt(CL, SN, T, CF)) .
-
- op interrupt : ClientId SubscriptionName Nat Configuration -> Configuration .
- eq interrupt(CL, SN, T, < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) >
-                         < H : Handler | subscription : SN, log : L > CF)
-  = interrupt(CL, SN, T, < W : Worker | status : idle >
-                         < H : Handler | log : L | interrupted(msgId(J), attributes(J), N, T0, T) > CF) .
- eq interrupt(CL, SN, T, CF) = CF [owise] .
-
- *** New clients when the process starts again
- op open : ClientSet Configuration -> Configuration .
- eq open(noClients, CF) = CF .
- eq open(CL & CS, < CL : Client | > CF)
-  = open(CS, < CL : Client | queue : noHeld, inFlight : 0, drops : noDrops,
-                             mode : streaming > CF) .
-
- op size : HeldQueue -> Nat .
- eq size(noHeld) = 0 .
- eq size(held(J, N, TR) ; HQ) = s size(HQ) .
- op size : DropSet -> Nat .
- eq size(noDrops) = 0 .
- eq size(drop(T, MID, N) DR) = s size(DR) .
-
- *** Messages for Pub/Sub about the deliveries of a client: NACKs that
- *** arrive at T, or leases that expire at T
- op nackAll : SubscriptionName HeldQueue Nat -> Configuration .
- eq nackAll(SN, noHeld, T) = none .
- eq nackAll(SN, held(J, N, TR) ; HQ, T) = (nack(SN, msgId(J), N) at T) nackAll(SN, HQ, T) .
-
- op expireQueued : SubscriptionName HeldQueue Nat -> Configuration .
- eq expireQueued(SN, noHeld, T) = none .
- eq expireQueued(SN, held(J, N, TR) ; HQ, T)
-  = stopExtending(SN, msgId(J), N, T) expireQueued(SN, HQ, T) .
-
- op expireFailed : SubscriptionName DropSet Nat -> Configuration .
- eq expireFailed(SN, noDrops, T) = none .
- eq expireFailed(SN, drop(T', MID, N) DR, T)
-  = stopExtending(SN, MID, N, T) expireFailed(SN, DR, T) .
-
- op expireRunning : ClientId SubscriptionName Nat Configuration -> Configuration .
- eq expireRunning(CL, SN, T, < W : Worker | client : CL, status : busy(J, N, TR, T0, T1) > CF)
-  = stopExtending(SN, msgId(J), N, T) expireRunning(CL, SN, T, CF) .
- eq expireRunning(CL, SN, T, CF) = none [owise] .
 
  **************
  *** Faults ***

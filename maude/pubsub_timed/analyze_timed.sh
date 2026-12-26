@@ -9,8 +9,9 @@
 # of each interval; with MINMAX each message takes the shortest or the longest.
 # REDUCED-LATE-MIN and REDUCED-LATE-MINMAX (optional) choose each delay on
 # arrival: fewer states, only for LTL.
-# With -SPREAD at the end of any of them, the subscriptions of a topic can get
-# a message at different times.
+# With -AT-ONCE at the end of any of them, a message comes to all the
+# subscriptions of its topic at once. There are fewer states and fewer runs: what
+# is false is also false without it, but what is true may not be.
 # With -RENEW at the end of RULES-MIN, RULES-MINMAX, REDUCED-MIN or
 # REDUCED-MINMAX, a client waits until it extends the leases again for 10 % or
 # for 90 % of the extension. Without it, always for 90 %.
@@ -29,7 +30,7 @@ check init '<> [] everythingHandled'
 check init '[] ~ someDuplicate'
 echo "== The backend filter of subscription(1) hides origin = api (true)"
 check init '[] backendFilterHides'
-echo "== Message c is handled within 200 ms (true with MIN, false with MINMAX), but not within 150 ms (false)"
+echo "== Message c is handled within 200 ms if it comes to all the subscriptions at once (true only with MIN-AT-ONCE), but never within 150 ms (false)"
 check 'within(200, init)' 'inTime(cHandled)'
 check 'within(150, init)' 'inTime(cHandled)'
 echo "== With two faults delivery is still guaranteed (true, three times)"
@@ -64,7 +65,7 @@ echo "== A kill loses no message if the process starts again (true)"
 check 'killed(1)' '<> [] smallHandled'
 echo "== A message that is not UTF-8 ends the process (true; some minutes with REDUCED-MINMAX)"
 check 'poison(0)' '<> [] processDown'
-echo "== ...the handlers of the same subscription still get their acks through (false), those of others do (true)"
+echo "== ...the handlers of the same subscription still get their acks through (false); those of others do if the message came to all the subscriptions at once (true only with -AT-ONCE)"
 check 'poison(0)' '<> [] aDone'
 check 'poisonOther(0)' '<> [] aDone'
 echo "== With unlimited restarts the process ends again and again (true), but the others go on (true)"
@@ -126,7 +127,7 @@ check 'slow(0, nothing, 0, nil)' '<> extendsFor(client(2), 70000)'
 check 'slowTwice(1, acks)' '<> [] drained(subscription(0))'
 echo "== If Relé finds no connection the process ends, and nothing is lost if it starts again (true)"
 check 'disconnected(1)' '<> [] smallHandled'
-echo "== With only one credit every message is handled (true), but the second one waits: it is not handled within 180 ms (false); with 1000 it is (true with MIN, false with MINMAX)"
+echo "== With only one credit every message is handled (true), but the second one waits: it is not handled within 180 ms (false); with 1000 it is if the messages come at once (true only with MIN-AT-ONCE)"
 check 'limited(1, 0)' '<> [] limitedHandled'
 check 'within(180, limited(1, 0))' 'inTime(log(client(0), processed(c)))'
 check 'within(180, limited(1000, 0))' 'inTime(log(client(0), processed(c)))'
@@ -135,7 +136,7 @@ check 'within(60000, limited(1, 1))' cNotBlocked
 check 'within(60000, limited(1000, 1))' cNotBlocked
 echo "== ...but in the end every message is handled (true)"
 check 'limited(1, 1)' '<> [] limitedHandled'
-echo "== A worker that finds no connection when it starts: before its first client nothing is handled (false), and between two of them it handles what it has (true)"
+echo "== A worker that finds no connection when it starts: before its first client nothing is handled (false), and between two of them it handles what it has if it has time to (true with MIN, false with MINMAX)"
 check 'starting(5101, offline, 0)' '<> log(client(0), processed(a))'
 check 'starting(5102, offline, 0)' '<> log(client(0), processed(a))'
 echo "== If it cannot create its subscriptions the process ends, and nothing is handled (true, false), unless it starts again (true)"

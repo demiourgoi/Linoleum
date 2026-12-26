@@ -6,53 +6,65 @@ load model-checker.maude
 omod TIMED-PROPS is
  inc TIMED-TEST .
  inc SATISFACTION .
+
  subsort System < State .
- var  C : Configuration .
- var  X : Oid .
- var  L : Log .
- vars PM : PubMsg .
- var  O : Outcome .
- vars B B' : Backlog .
- var  PH : Phase .
- var  N : Nat .
 
  *** Outcome of a message in the handler of a client
  op log : Oid Outcome -> Prop [ctor] .
+
+ *** Processed by a client, whatever its attributes; two copies of it
+ op handled : Oid Qid -> Prop [ctor] .
+ op twoCopies : Oid Qid -> Prop [ctor] .
+ op someDuplicate : -> Prop [ctor] .
+
+ *** The subscription has nothing pending; it has the message pending
+ op drained : Oid -> Prop [ctor] .
+ op pending : Oid PubMsg -> Prop [ctor] .
+
+ *** The client extends the leases at least for N ms each time
+ op extendsFor : Oid Nat -> Prop [ctor] .
+ op processDown : -> Prop [ctor] .
+ op bothUp : -> Prop [ctor] .
+ op timeUp : -> Prop [ctor] .
+
+ var  C : Configuration .
+ vars B B' : Backlog .
+ vars I I' : MsgId .
+ var  PM : PubMsg .
+ var  O : Outcome .
+ vars V A : Value .
+ var  PH : Phase .
+ var  ED : NzNat .
+ var  S : System .
+ var  QI : Qid .
+ var  P : Prop .
+ var  X : Oid .
+ var  L : Log .
+ var  N : Nat .
+
  eq { < X : Client | log : O | L > C } |= log(X, O) = true .
  eq { < X : Publisher | log : O | L > C } |= log(X, O) = true .
  eq { < X : PublisherClient | log : O | L > C } |= log(X, O) = true .
- *** Processed by a client, whatever its attributes; two copies of it
- op handled : Oid Qid -> Prop [ctor] .
  ceq { < X : Client | log : processed(m(I, V, A)) | L > C } |= handled(X, QI) = true if nameOf(I) = QI .
- op twoCopies : Oid Qid -> Prop [ctor] .
  ceq { < X : Client | log : processed(m(I, V, A)) | processed(m(I', V, A)) | L > C } |= twoCopies(X, QI) = true
   if nameOf(I) = QI /\ nameOf(I') = QI .
- vars I I' : MsgId .
- var  QI : Qid .
- vars V A : Value .
- op someDuplicate : -> Prop [ctor] .
  eq { < X : Client | log : processedAgain(PM) | L > C } |= someDuplicate = true .
- *** The subscription has nothing pending; it has the message pending
- op drained : Oid -> Prop [ctor] .
  eq { < X : Subscription | backlog : noEntries > C } |= drained(X) = true .
- op pending : Oid PubMsg -> Prop [ctor] .
  eq { < X : Subscription | backlog : B [PM, PH, N] B' > C } |= pending(X, PM) = true .
- *** The client extends the leases at least for N ms each time
- op extendsFor : Oid Nat -> Prop [ctor] .
- ceq { < X : Client | extension : ED:NzNat > C } |= extendsFor(X, N) = true if ED:NzNat >= N .
- op processDown : -> Prop [ctor] .
+ ceq { < X : Client | extension : ED > C } |= extendsFor(X, N) = true if ED >= N .
  eq { < process(0) : Process | status : down > C } |= processDown = true .
- op bothUp : -> Prop [ctor] .
  eq { < process(0) : Process | status : up > < process(1) : Process | status : up > C } |= bothUp = true .
- op timeUp : -> Prop [ctor] .
  eq { < X : Watch | expired : true > C } |= timeUp = true .
- eq S:System |= P:Prop = false [owise] .
+ eq S |= P = false [owise] .
 endom
 
 omod TIMED-FORMULAS is
  inc TIMED-PROPS .
  inc MODEL-CHECKER .
  inc LTL-SIMPLIFIER .
+
+ var  F : Formula .
+ var  PM : PubMsg .
 
  ops everythingHandled smallHandled backendFilterHides cHandled : -> Formula .
  eq everythingHandled =
@@ -70,7 +82,8 @@ omod TIMED-FORMULAS is
  *** With a stopwatch: F happens before the time is up; if handler 0 fails
  *** with "a", it processes it before the time is up
  op inTime : Formula -> Formula .
- eq inTime(F:Formula) = <> (F:Formula /\ ~ timeUp) .
+ eq inTime(F) = <> (F /\ ~ timeUp) .
+
  op aRetriedInTime : -> Formula .
  eq aRetriedInTime = [] (log(client(0), failed(a)) /\ ~ log(client(0), processed(a)) /\ ~ timeUp
                          -> <> (log(client(0), processed(a)) /\ ~ timeUp)) .
@@ -80,18 +93,20 @@ omod TIMED-FORMULAS is
  eq aDone = log(client(0), processed(a)) /\ ~ pending(subscription(0), a) .
  eq aAckedIfProcessed = [] (log(client(0), processed(a)) -> <> aDone) .
  eq aNeverInterrupted = [] ~ log(client(2), interrupted(a)) .
+ *** The process ends again and again, for ever
+ eq downAgain = [] (<> processDown /\ <> ~ processDown) .
+
  *** With one subscription; "c" is processed in time although "a" has failed
  ops limitedHandled cNotBlocked : -> Formula .
  eq limitedHandled = log(client(0), processed(a)) /\ log(client(0), processed(c)) /\ drained(subscription(0)) .
  eq cNotBlocked = [] (log(client(0), failed(a)) /\ ~ timeUp
                       -> <> (log(client(0), processed(c)) /\ ~ timeUp)) .
- *** The process ends again and again, for ever
- eq downAgain = [] (<> processDown /\ <> ~ processDown) .
 
  *** Two workers: some of them has processed both messages, and Pub/Sub knows it
  ops byAnyWorker byBothWorkers : PubMsg -> Formula .
- eq byAnyWorker(PM:PubMsg) = log(client(0), processed(PM:PubMsg)) \/ log(client(3), processed(PM:PubMsg)) .
- eq byBothWorkers(PM:PubMsg) = log(client(0), processed(PM:PubMsg)) /\ log(client(3), processed(PM:PubMsg)) .
+ eq byAnyWorker(PM) = log(client(0), processed(PM)) \/ log(client(3), processed(PM)) .
+ eq byBothWorkers(PM) = log(client(0), processed(PM)) /\ log(client(3), processed(PM)) .
+
  ops workersDone deadLetterHandled toldButPublished : -> Formula .
  eq workersDone = byAnyWorker(a) /\ byAnyWorker(c) /\ drained(subscription(0)) .
  eq deadLetterHandled = handled(client(4), 'b) /\ drained(subscription(0)) /\ drained(subscription(2)) .
@@ -103,7 +118,7 @@ endom
 omod RULES-MIN is
  inc TIMED-FORMULAS .
  inc TIMED-MIN .
- inc FANOUT-AT-ONCE .
+ inc FANOUT-SPREAD .
  inc RENEW-LATE .
  inc TIMED-NETWORK .
  inc TIMED-INTERNAL .
@@ -112,26 +127,27 @@ endom
 omod RULES-MINMAX is
  inc TIMED-FORMULAS .
  inc TIMED-MINMAX .
+ inc FANOUT-SPREAD .
+ inc RENEW-LATE .
+ inc TIMED-NETWORK .
+ inc TIMED-INTERNAL .
+ inc TIMED-PUBSUB .
+endom
+*** The same, but a message comes to all its subscriptions at once. It has fewer
+*** runs: a counterexample is also one of the module above, "true" may not be
+omod RULES-MIN-AT-ONCE is
+ inc TIMED-FORMULAS .
+ inc TIMED-MIN .
  inc FANOUT-AT-ONCE .
  inc RENEW-LATE .
  inc TIMED-NETWORK .
  inc TIMED-INTERNAL .
  inc TIMED-PUBSUB .
 endom
-*** The same, but the copies of a message can come at different times
-omod RULES-MIN-SPREAD is
- inc TIMED-FORMULAS .
- inc TIMED-MIN .
- inc FANOUT-SPREAD .
- inc RENEW-LATE .
- inc TIMED-NETWORK .
- inc TIMED-INTERNAL .
- inc TIMED-PUBSUB .
-endom
-omod RULES-MINMAX-SPREAD is
+omod RULES-MINMAX-AT-ONCE is
  inc TIMED-FORMULAS .
  inc TIMED-MINMAX .
- inc FANOUT-SPREAD .
+ inc FANOUT-AT-ONCE .
  inc RENEW-LATE .
  inc TIMED-NETWORK .
  inc TIMED-INTERNAL .
@@ -141,7 +157,7 @@ endom
 omod RULES-MIN-RENEW is
  inc TIMED-FORMULAS .
  inc TIMED-MIN .
- inc FANOUT-AT-ONCE .
+ inc FANOUT-SPREAD .
  inc RENEW-SPREAD .
  inc TIMED-NETWORK .
  inc TIMED-INTERNAL .
@@ -150,7 +166,7 @@ endom
 omod RULES-MINMAX-RENEW is
  inc TIMED-FORMULAS .
  inc TIMED-MINMAX .
- inc FANOUT-AT-ONCE .
+ inc FANOUT-SPREAD .
  inc RENEW-SPREAD .
  inc TIMED-NETWORK .
  inc TIMED-INTERNAL .

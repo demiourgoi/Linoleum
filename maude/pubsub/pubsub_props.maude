@@ -12,15 +12,83 @@ omod PUBSUB-PROPS is
 
  subsort System < State .
 
- var  H : HandlerId .
+ *** Events of handler H for the message with the given key
+ ops processed unrecoverable filtered undecodable failed seen duplicated
+     : HandlerId String -> Prop [ctor] .
+
+ *** Some handler processed some message twice
+ op someDuplicate : -> Prop [ctor] .
+
+ *** Nothing pending in the subscription
+ op drained : SubscriptionName -> Prop [ctor] .
+
+ *** The worker process has ended because of an exception at least N times;
+ *** it has ended, for any reason, and is not running now
+ op crashed : Nat -> Prop [ctor] .
+ op processDown : -> Prop [ctor] .
+
+ *** A handler was interrupted while handling the message with the key
+ op interrupted : HandlerId String -> Prop [ctor] .
+
+ *** Timed propositions: the current time is before T, and handler H
+ *** handled the message with the given key (whatever the outcome)
+ *** before T
+ ops before : Nat -> Prop [ctor] .
+ op handledBefore : HandlerId String Nat -> Prop [ctor] .
+
+ *** ...and processed it (successfully) before T
+ op processedBefore : HandlerId String Nat -> Prop [ctor] .
+
+ vars N N' T T' T0 T1 T0' T1' : Nat .
  var  SN : SubscriptionName .
+ vars MID MID' A A' : Value .
  var  C : Configuration .
  vars L L' L'' : Log .
- var  E : Event .
+ var  PR : ProcessId .
+ var  MT : MaybeTime .
+ var  H : HandlerId .
  var  B : Backlog .
  var  K : String .
- vars MID MID' A A' : Value .
- vars N N' T T' T0 T1 T0' T1' : Nat .
+ var  S : System .
+ var  E : Event .
+ var  P : Prop .
+
+ ceq { < H : Handler | log : L | processed(MID, A, N, T0, T1) > C } |= processed(H, K) = true
+  if key(A) == v(K) .
+ ceq { < H : Handler | log : L | unrecoverable(MID, A, N, T0, T1) > C } |= unrecoverable(H, K) = true
+  if key(A) == v(K) .
+ ceq { < H : Handler | log : L | filtered(MID, A, N, T0, T1) > C } |= filtered(H, K) = true
+  if key(A) == v(K) .
+ ceq { < H : Handler | log : L | undecodable(MID, A, N, T0, T1) > C } |= undecodable(H, K) = true
+  if key(A) == v(K) .
+ ceq { < H : Handler | log : L | failed(MID, A, N, T0, T1) > C } |= failed(H, K) = true
+  if key(A) == v(K) .
+ ceq { < H : Handler | log : L | E > C } |= seen(H, K) = true
+  if key(attrsOf(E)) == v(K) .
+ *** The handler has processed the same message twice
+ ceq { < H : Handler | log : L | processed(MID, A, N, T0, T1)
+                               | processed(MID, A', N', T0', T1') > C }
+     |= duplicated(H, K) = true
+  if key(A) == v(K) .
+
+ eq { < H : Handler | log : L | processed(MID, A, N, T0, T1)
+                              | processed(MID, A', N', T0', T1') > C }
+    |= someDuplicate = true .
+
+ eq { < SN : Subscription | backlog : noEntries > C } |= drained(SN) = true .
+
+ ceq { < PR : Process | crashes : N' > C } |= crashed(N) = true if N <= N' .
+ eq { < PR : Process | status : down(MT) > C } |= processDown = true .
+ ceq { < H : Handler | log : L | interrupted(MID, A, N, T0, T1) > C } |= interrupted(H, K) = true
+  if key(A) == v(K) .
+
+ ceq { < clock : Clock | now : T' > C } |= before(T) = true if T' < T .
+ ceq { < H : Handler | log : L | E > C } |= handledBefore(H, K, T) = true
+  if key(attrsOf(E)) == v(K) /\ endOf(E) < T .
+ ceq { < H : Handler | log : L | processed(MID, A, N, T0, T1) > C } |= processedBefore(H, K, T) = true
+  if key(A) == v(K) /\ T1 < T .
+
+ eq S |= P = false [owise] .
 
  op key : Value -> Value .
  eq key(A) = A . "key" .
@@ -43,71 +111,13 @@ omod PUBSUB-PROPS is
  eq endOf(escaped(MID, A, N, T0, T1)) = T1 .
  eq endOf(interrupted(MID, A, N, T0, T1)) = T1 .
 
- *** Events of handler H for the message with the given key
- ops processed unrecoverable filtered undecodable failed seen duplicated
-     : HandlerId String -> Prop [ctor] .
-
- ceq { < H : Handler | log : L | processed(MID, A, N, T0, T1) > C } |= processed(H, K) = true
-  if key(A) == v(K) .
- ceq { < H : Handler | log : L | unrecoverable(MID, A, N, T0, T1) > C } |= unrecoverable(H, K) = true
-  if key(A) == v(K) .
- ceq { < H : Handler | log : L | filtered(MID, A, N, T0, T1) > C } |= filtered(H, K) = true
-  if key(A) == v(K) .
- ceq { < H : Handler | log : L | undecodable(MID, A, N, T0, T1) > C } |= undecodable(H, K) = true
-  if key(A) == v(K) .
- ceq { < H : Handler | log : L | failed(MID, A, N, T0, T1) > C } |= failed(H, K) = true
-  if key(A) == v(K) .
- ceq { < H : Handler | log : L | E > C } |= seen(H, K) = true
-  if key(attrsOf(E)) == v(K) .
- *** The handler has processed the same message twice
- ceq { < H : Handler | log : L | processed(MID, A, N, T0, T1)
-                               | processed(MID, A', N', T0', T1') > C }
-     |= duplicated(H, K) = true
-  if key(A) == v(K) .
-
- *** Some handler processed some message twice
- op someDuplicate : -> Prop [ctor] .
- eq { < H : Handler | log : L | processed(MID, A, N, T0, T1)
-                              | processed(MID, A', N', T0', T1') > C }
-    |= someDuplicate = true .
-
- *** Nothing pending in the subscription
- op drained : SubscriptionName -> Prop [ctor] .
- eq { < SN : Subscription | backlog : noEntries > C } |= drained(SN) = true .
-
- *** The worker process has ended because of an exception at least N times;
- *** it has ended, for any reason, and is not running now
- op crashed : Nat -> Prop [ctor] .
- op processDown : -> Prop [ctor] .
- ceq { < P:ProcessId : Process | crashes : N' > C } |= crashed(N) = true if N <= N' .
- eq { < P:ProcessId : Process | status : down(T:MaybeTime) > C } |= processDown = true .
- *** A handler was interrupted while handling the message with the key
- op interrupted : HandlerId String -> Prop [ctor] .
- ceq { < H : Handler | log : L | interrupted(MID, A, N, T0, T1) > C } |= interrupted(H, K) = true
-  if key(A) == v(K) .
-
- *** Timed propositions: the current time is before T, and handler H
- *** handled the message with the given key (whatever the outcome)
- *** before T
- ops before : Nat -> Prop [ctor] .
- op handledBefore : HandlerId String Nat -> Prop [ctor] .
- *** ...and processed it (successfully) before T
- op processedBefore : HandlerId String Nat -> Prop [ctor] .
- ceq { < clock : Clock | now : T' > C } |= before(T) = true if T' < T .
- ceq { < H : Handler | log : L | E > C } |= handledBefore(H, K, T) = true
-  if key(attrsOf(E)) == v(K) /\ endOf(E) < T .
- ceq { < H : Handler | log : L | processed(MID, A, N, T0, T1) > C } |= processedBefore(H, K, T) = true
-  if key(A) == v(K) /\ T1 < T .
-
- eq S:System |= P:Prop = false [owise] .
-
  *** Observations for statistical model checking (QuaTEx s.rval)
 
  *** Some handler processed the same message twice
  op hasDup : System -> Bool .
  eq hasDup({ < H : Handler | log : processed(MID, A, N, T0, T1)
                                  | processed(MID, A', N', T0', T1') | L > C }) = true .
- eq hasDup(S:System) = false [owise] .
+ eq hasDup(S) = false [owise] .
 
  *** Nothing is pending: no publications, messages in transit, busy
  *** workers or messages in the backlogs
@@ -123,7 +133,7 @@ omod PUBSUB-PROPS is
  op handledAt : System HandlerId String -> Float .
  ceq handledAt({ < H : Handler | log : L > C }, H, K) = float(T) / 1000.0
   if T := firstEnd(L, K) .
- eq handledAt(S:System, H, K) = -1.0 [owise] .
+ eq handledAt(S, H, K) = -1.0 [owise] .
 
  op firstEnd : Log String -> MaybeTime .
  eq firstEnd(noEvents, K) = noEvent .
@@ -136,6 +146,8 @@ mod PUBSUB-ANALYSIS is
  pr MODEL-CHECKER .
  pr LTL-SIMPLIFIER .
  pr PUBSUB-PROPS .
+
+ var  T : Nat .
 
  op everythingHandled : -> Formula .
  eq everythingHandled =
@@ -158,7 +170,7 @@ mod PUBSUB-ANALYSIS is
 
  *** If handler(0) fails on message "a", it processes it within T ms
  op aRetriedWithin : Nat -> Formula .
- eq aRetriedWithin(T:Nat) = [] (failed(handler(0), "a") -> <> processedBefore(handler(0), "a", T:Nat)) .
+ eq aRetriedWithin(T) = [] (failed(handler(0), "a") -> <> processedBefore(handler(0), "a", T)) .
 
  *** Message "a" is processed and Pub/Sub knows it
  op aDone : -> Formula .
@@ -167,12 +179,13 @@ mod PUBSUB-ANALYSIS is
  *** Whenever handler(0) processes "a", Pub/Sub ends up knowing it
  op aAckedIfProcessed : -> Formula .
  eq aAckedIfProcessed = [] (processed(handler(0), "a") -> <> aDone) .
+
  *** Handler(0) is never interrupted while handling "a"
  op aNotInterrupted : -> Formula .
  eq aNotInterrupted = [] ~ interrupted(handler(0), "a") .
 
  *** Message "c" is handled by both handlers within T ms
  op cHandledWithin : Nat -> Formula .
- eq cHandledWithin(T:Nat) = <> (handledBefore(handler(0), "c", T:Nat) /\
-                                handledBefore(handler(1), "c", T:Nat)) .
+ eq cHandledWithin(T) = <> (handledBefore(handler(0), "c", T) /\
+                            handledBefore(handler(1), "c", T)) .
 endm

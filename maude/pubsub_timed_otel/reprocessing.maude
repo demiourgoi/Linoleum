@@ -1,0 +1,70 @@
+*** The property of SPAN-PROPS on the states of the timed model, without spans,
+*** and its comparison with the monitor.
+load run_to_spans.maude
+
+*** Message I is processed twice in subscription S: twice by the same client,
+*** or once by each of two clients. The logs of the clients never lose an entry,
+*** so there is no need for the operator next.
+omod REPROCESSING is
+ inc TIMED-PROPS .
+ inc MODEL-CHECKER .
+
+ op processedTwice : MsgId Oid -> Prop [ctor] .
+
+ vars V V' A A' : Value .
+ var  C : Configuration .
+ vars X Y S : Oid .
+ vars L L' : Log .
+ var  I : MsgId .
+
+ eq { < X : Client | subscription : S, log : processedAgain(m(I, V, A)) | L > C }
+    |= processedTwice(I, S) = true .
+ eq { < X : Client | subscription : S, log : processed(m(I, V, A)) | L >
+      < Y : Client | subscription : S, log : processed(m(I, V', A')) | L' > C }
+    |= processedTwice(I, S) = true .
+
+ op neverTwice : MsgId Oid -> Formula .
+ eq neverTwice(I, S) = [] ~ processedTwice(I, S) .
+endom
+
+omod REPROCESSING-MIN is
+ inc SPAN-PROPS .
+ inc REPROCESSING .
+endom
+omod REPROCESSING-MINMAX is
+ inc REDUCED-MINMAX .
+ inc REPROCESSING .
+endom
+
+*** One run, both ways: the monitor on its spans, and its states one by one
+omod REPROCESSING-COMPARED is
+ inc REPROCESSING-MIN .
+ pr EXT-BOOL .
+
+ sort Compared .
+
+ op spans:_states:_ : Verdict Bool -> Compared [ctor] .
+
+ vars TL TL' : TransitionList .
+ var  MC : ModelCheckResult .
+ var  Sys : System .
+ var  R : RuleName .
+ var  F : Formula .
+ var  I : MsgId .
+ var  T : State .
+ var  S : Oid .
+
+ op twiceIn : ModelCheckResult MsgId Oid -> Bool .
+ op twiceIn : TransitionList MsgId Oid -> Bool .
+ eq twiceIn(counterexample(TL, TL'), I, S) = twiceIn(TL TL', I, S) .
+ eq twiceIn({T, R} TL, I, S) = (T |= processedTwice(I, S)) or-else twiceIn(TL, I, S) .
+ eq twiceIn(TL, I, S) = false [owise] .
+
+ op both : ModelCheckResult MsgId Oid -> Compared .
+ eq both(MC, I, S) = spans: verdict(run(trace(spanMonitor, I, S, changes(MC)), init(noReprocessing)))
+                     states: twiceIn(MC, I, S) .
+
+ *** A run in which F holds
+ op compare : System Formula MsgId Oid -> Compared .
+ eq compare(Sys, F, I, S) = both(modelCheck(Sys, ~ F), I, S) .
+endom

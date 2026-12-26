@@ -1,0 +1,182 @@
+load model_checks.maude
+
+*** Controls of the checks: models with a fault made on purpose. Each check has
+*** to find it. The fault is one more rule, so all the runs of the model remain.
+
+*** 1. Rules that are not triggered as they should
+omod BAD-TRIGGERS is
+ inc RULES-MIN .
+
+ var  TD : TimerData .
+ vars R P : NzNat .
+ vars S CL : Oid .
+
+ rl [no-trigger] : < S : Subscription | exists : false > => < S : Subscription | exists : true > .
+ rl [two-triggers] : (to CL from S : closeStream) < CL : Client | timers : [0 ; R ; TD] > => < CL : Client | > .
+ rl [two-objects] :
+    (to CL from S : closeStream) < CL : Client | subscription : S > < S : Subscription | >
+ => < CL : Client | > < S : Subscription | > .
+endom
+
+*** 2. A rule that can never be applied: a closed client runs nothing
+omod BAD-UNUSED is
+ inc RULES-MIN .
+
+ vars D D' : Delivery .
+ var  TS : Timers .
+ var  Q : Queue .
+ var  P : NzNat .
+ var  CL : Oid .
+
+ rl [never] : < CL : Client | mode : closed, queue : D ; Q, timers : TS [0 ; P ; handling(D')] > => < CL : Client | > .
+endom
+
+*** 3. One fault for each invariant. Only one of these rules is added each time
+omod FAULTS is
+ inc TIMED-PUBSUB .
+ inc TIMED-INTERNAL .
+
+ vars S CL X Y TN G PR : Oid .
+ vars PM PM' : PubMsg .
+ var  DS : Deliveries .
+ vars B B' : Backlog .
+ vars AD ED : NzNat .
+ vars N K K' : Nat .
+ var  SS : Streams .
+ var  D : Delivery .
+ var  OS : OidList .
+ var  NS : Numbers .
+ var  TS : Timers .
+ var  CA : Calls .
+
+ *** An ACK leaves the timer of its message
+ rl [bad-entries] : (to S from CL : ack(d(PM, N))) < S : Subscription | streams : SS, backlog : B [PM, leased(X), N] B' >
+         => < S : Subscription | streams : giveBack(leased(X), SS), backlog : B B' > .
+ *** An ACK does not give the credit back
+ rl [bad-credits] : (to S from CL : ack(d(PM, N))) < S : Subscription | backlog : B [PM, leased(X), N] B', timers : TS >
+         => < S : Subscription | backlog : B B', timers : without(PM, TS) > .
+ *** A message is delivered twice at once
+ rl [bad-delivered-once] : (to CL from S : deliver(D)) < CL : Client | >
+         => < CL : Client | > [(to CL from S : deliver(D)) ; (to CL from S : deliver(D))] .
+ *** A topic sends a message, and once more later
+ rl [bad-never-back] : (to TN from X : publish(PM)) < TN : Topic | subscriptions : S OS >
+         => < TN : Topic | > [to S from TN : publish(PM)] dly(to S from TN : publish(PM), 50) .
+ *** openStream opens two streams
+ rl [bad-one-stream] : (to S from CL : openStream(K, AD)) < S : Subscription | streams : SS >
+         => < S : Subscription | streams : SS stream(CL, K, AD) stream(CL, K, AD) > .
+ *** A client that was closed closes its stream again when it is killed
+ rl [bad-open-and-close] : (to CL from PR : kill) < CL : Client | mode : closed, subscription : S >
+         => < CL : Client | > [to S from CL : closeStream] .
+ *** An answer leaves the timers of its call
+ rl [bad-google-calls] : (to G from TN : accepted(PM)) < G : PublisherClient | calls : CA >
+         => < G : PublisherClient | calls : withoutCall(PM, CA) > .
+ *** An ACK that has no delay, and an extension after it
+ rl [bad-extends-first] : < CL : Client | subscription : S, running : D & DS, extension : ED, timers : TS [0 ; AD ; handling(D)] >
+         => < CL : Client | running : DS, timers : TS > (to S from CL : ack(D)) [to S from CL : extend(D, ED)] .
+ *** The leases of a stream that is closed still take its credits
+ rl [bad-lease-has-stream] : (to S from CL : closeStream) < S : Subscription | streams : SS stream(CL, K, AD) >
+         => < S : Subscription | streams : SS > .
+ *** A thread that never ends
+ rl [bad-running-ends] : (to CL from S : deliver(D)) < CL : Client | free : s K, running : DS >
+         => < CL : Client | free : K, running : DS & D > .
+ *** A client is closed, forgets its handlers and does not tell its process
+ rl [bad-close-keeps-handlers] : (to CL from PR : close) < CL : Client | mode : streaming, subscription : S, running : D & DS >
+         => < CL : Client | mode : closed, running : nobody, queue : noQueue, timers : noTimer > [to S from CL : closeStream] .
+ *** A client is killed and its handlers go on
+ rl [bad-kill-leaves-nothing] : (to CL from PR : kill) < CL : Client | mode : streaming, subscription : S, timers : TS >
+         => < CL : Client | mode : closed, queue : noQueue, timers : onlyHandling(TS) > [to S from CL : closeStream] .
+ *** The connection is checked again when the process is up
+ rl [bad-checking-timer] : (to PR from X : sigkill) < PR : Process | status : up, gracePeriod : ED >
+         => < PR : Process | timers : [ED ; ED ; checkingNet] > .
+ *** An exception escapes and the process is not going to look at its clients
+ rl [bad-looking-timer] : (to PR from CL : escaped) < PR : Process | status : up, failed : OS >
+         => < PR : Process | failed : OS CL > .
+ *** A process takes as its own the answer to a call of the one that ended before it
+ rl [bad-one-answer] : (to PR from CL via K' : ready) < PR : Process | status : starting, waitingFor : CL X OS, connection : K, closed : K' ; NS >
+         => < PR : Process | waitingFor : X OS, closed : NS > [to X via K from PR : setup(firstTry)] .
+ *** All the clients are open and the process checks its connection once more
+ rl [bad-clients-to-open] : (to PR from CL : opened) < PR : Process | status : opening, waitingFor : CL, gracePeriod : ED >
+         => < PR : Process | status : checking, waitingFor : noOids, timers : [ED ; ED ; checkingNet] > .
+ *** It is going to open its clients in another order
+ rl [bad-order-to-open] : (to PR from CL via K : ready) < PR : Process | clients : X Y, status : starting, waitingFor : CL, connection : K, gracePeriod : ED >
+         => < PR : Process | status : checking, waitingFor : Y X, timers : [ED ; ED ; checkingNet] > .
+ *** openStream does not change the timer of the next delivery
+ rl [bad-delivers-at-once] : (to S from CL : openStream(K, AD)) < S : Subscription | streams : SS >
+         => < S : Subscription | streams : SS stream(CL, K, AD) > .
+ *** A client is closed and goes on renewing its leases
+ rl [bad-renews-if-open] : (to CL from PR : close) < CL : Client | mode : streaming, running : nobody, queue : noQueue, subscription : S >
+         => < CL : Client | mode : closed > [(to S from CL : closeStream) ; (to PR from CL : ended)] .
+ *** A process that is up starts again
+ rl [bad-process-timer] : (to PR from X : sigkill) < PR : Process | status : up, gracePeriod : ED >
+         => < PR : Process | timers : [ED ; ED ; restarting] > .
+ *** A message that nobody takes, so time stops
+ rl [bad-time] : (to PR from X : sigkill) < PR : Process | > => < PR : Process | > [to PR from PR : createTopic] .
+endom
+*** The answer comes in the instant of the timeout
+omod BAD-ANSWERS-IN-TIME is
+ inc TIMED-DELAYS . inc FANOUT-AT-ONCE . inc RENEW-LATE .
+ inc TIMED-NETWORK . inc TIMED-INTERNAL . inc TIMED-PUBSUB .
+
+ var  K : NzNat .
+ var  X : Oid .
+
+ eq publishDelay = 5 . eq answerDelay = 59995 . eq retryDelay(K) = 0 . eq setupDelay = 50 .
+ eq connectDelay = 1 . eq ackDelay = 1 . eq checkDelay = 0 . eq dispatchDelay = 1 .
+ eq restartDelay = 5000 . eq handlerDelay(X) = 100 .
+endom
+
+*** RULES-MIN, or another module, with one of the rules of FAULTS
+fmod FAULTY is
+ pr MODEL-CHECKS .
+
+ var  SD : SubsortDeclSet .
+ var  ES : EquationSet .
+ var  IL : ImportList .
+ var  OD : OpDeclSet .
+ var  MB : MembAxSet .
+ var  SS : SortSet .
+ var  RS : RuleSet .
+ var  H : Header .
+ vars L M : Qid .
+
+ op with : Qid -> Module .
+ eq with(L) = with(L, 'RULES-MIN) .
+
+ op with : Qid Qid -> Module .
+ eq with(L, M) = add(only(L, upRls('FAULTS, false)), checked(M)) .
+
+ op add : RuleSet Module -> Module .
+ eq add(RS, mod H is IL sorts SS . SD OD MB ES none endm) = mod H is IL sorts SS . SD OD MB ES RS endm .
+endfm
+
+set print color off .
+*** Expected: the three rules, besides those of time and the network
+red in MODEL-CHECKS : notTriggered('BAD-TRIGGERS) .
+*** Expected: isUnused
+red in MODEL-CHECKS : usesOnly('BAD-UNUSED, 'never, 'twoUp 'stopWithQueue 'crashAndKill, unbounded) .
+*** Expected: each one breaks at least the invariant in its name
+red in FAULTY : violationsIn(with('bad-entries), 'hookPrePublish, unbounded) .
+red in FAULTY : violationsIn(with('bad-credits), 'hookPrePublish, unbounded) .
+red in FAULTY : violationsIn(with('bad-delivered-once), 'hookPrePublish, 40) .
+red in FAULTY : violationsIn(with('bad-never-back), 'hookPrePublish, unbounded) .
+red in FAULTY : violationsIn(with('bad-one-stream), 'oldSubscription, unbounded) .
+red in FAULTY : violationsIn(with('bad-open-and-close), 'stopAndKill, unbounded) .
+red in FAULTY : violationsIn(with('bad-google-calls), 'hookPrePublish, unbounded) .
+red in FAULTY : violationsIn(with('bad-extends-first), 'hookPrePublish, unbounded) .
+red in FAULTY : violationsIn(with('bad-lease-has-stream), 'crashAndKill, unbounded) .
+red in FAULTY : violationsIn(with('bad-running-ends), 'hookPrePublish, 40) .
+red in FAULTY : violationsIn(with('bad-close-keeps-handlers), 'slowHandlerStop, unbounded) .
+red in FAULTY : violationsIn(with('bad-kill-leaves-nothing), 'crashAndKill, unbounded) .
+*** This one breaks processTimer
+red in FAULTY : violationsIn(with('bad-checking-timer), 'stopAndKill, 40) .
+*** This one too
+red in FAULTY : violationsIn(with('bad-looking-timer), 'crashAndKill, unbounded) .
+red in FAULTY : violationsIn(with('bad-one-answer, 'SLOW-SETUP), 'killStarting, unbounded) .
+red in FAULTY : violationsIn(with('bad-clients-to-open), 'offlineAtStart, unbounded) .
+*** This one breaks clientsToOpen
+red in FAULTY : violationsIn(with('bad-order-to-open), 'offlineAtStart, unbounded) .
+red in FAULTY : violationsIn(with('bad-delivers-at-once), 'poisonOpening, unbounded) .
+red in FAULTY : violationsIn(with('bad-renews-if-open), 'stopAndKill, 40) .
+red in FAULTY : violationsIn(with('bad-process-timer), 'stopAndKill, 40) .
+red in FAULTY : violationsIn(with('bad-time), 'stopAndKill, unbounded) .
+red in MODEL-CHECKS : violations('BAD-ANSWERS-IN-TIME, 'hookPrePublish, unbounded) .

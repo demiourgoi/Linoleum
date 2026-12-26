@@ -94,6 +94,16 @@ omod LTL-TRACE-MONITOR is
   *** tautCheck : Formula ~> TautCheckResult, backed by the native LTL solver.
   pr SAT-SOLVER .
 
+  vars L C : FormulaList .
+  var  Rest : MsgList .
+  vars f g : Formula .
+  var  Mon : Monitor .
+  var  S : Object .
+  var  N : String .
+  vars m Ms : Msg .
+  vars M O : Oid .
+  var  a : Atom .
+
   *** ------------------------------------------------------------------ ***
   *** Alphabet: named boolean predicates over a single message.
   *** ------------------------------------------------------------------ ***
@@ -113,10 +123,6 @@ omod LTL-TRACE-MONITOR is
   *** atomic propositions is to add more equations for this operator.
   *** frozen: a message is a value, it must not be rewritten while inspected.
   op _holds_ : Atom Msg -> Bool [frozen] .
-
-  vars M O : Oid .
-  var S : Object .
-  var N : String .
 
   eq isSpanStart holds spanStart(M, S) = true .
   eq isSpanStart holds spanEnd(M, S) = false .
@@ -161,11 +167,6 @@ omod LTL-TRACE-MONITOR is
   op eval : Formula -> Verdict .
   op isTaut : Formula -> Bool .
   op isTrue : TautCheckResult -> Bool .
-
-  vars f g : Formula .
-  var m : Msg .
-  var a : Atom .
-  vars L C : FormulaList .
 
   --- coercion of boolean atom values into formulas
   eq atomF(true) = True .
@@ -247,9 +248,6 @@ omod LTL-TRACE-MONITOR is
 
   op run : MsgList Monitor -> Monitor .
 
-  var Ms : Msg .
-  var Rest : MsgList .
-  var Mon : Monitor .
   eq run(mt, Mon) = Mon .
   eq run(Ms ;; Rest, Mon) = run(Rest, consume(Ms, Mon)) .
 endom

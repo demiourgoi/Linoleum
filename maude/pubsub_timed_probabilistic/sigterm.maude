@@ -1,0 +1,96 @@
+load probabilistic_run.maude
+
+*** The messages m1, m2..., one each second
+omod PUBLICATIONS is
+ inc PROBABILISTIC-MODEL .
+ pr NANOSECONDS .
+ pr CONVERSION .
+
+ var  N : Nat .
+
+ op message : Nat -> PubMsg .
+ eq message(N) = m(qid("m" + string(N, 10)), v("id" |-> v(N)), v("version" |-> v("1.0"))) .
+
+ op publications : Nat -> Outbox .
+ eq publications(0) = noPubs .
+ eq publications(s N) = publications(N) ; pub(topic(0), message(s N), sec(1)) .
+endom
+
+*** First scenario: a worker gets SIGTERM and starts again. How often is a
+*** message processed twice?
+***  - One publisher sends 10 messages, one each second.
+***  - One worker with one subscription and two threads.
+***  - SIGTERM comes at any moment of the first 10 seconds. The worker has 30 s
+***    to end, and then it starts again.
+omod SIGTERM-SCENARIO is
+ inc ESTIMATES .
+ inc PUBLICATIONS .
+
+ vars E E' E'' : Events .
+ var  PM : PubMsg .
+ vars T T' : Nat .
+ vars X Y : Oid .
+ var  M : Msg .
+
+ eq initial
+  = { < publisher(0) : Publisher | outbox : publications(10), google : google(0), blocking : false,
+          timeout : sec(3), raiseException : true, middlewares : noMiddleware, log : noLog,
+          timers : [0 ; sec(1) ; nextPub] >
+      < google(0) : PublisherClient | publisher : publisher(0), calls : noCalls, log : noLog,
+          timers : noTimer >
+      < topic(0) : Topic | exists : true, subscriptions : subscription(0) >
+      < subscription(0) : Subscription | exists : true, streams : stream(client(0), 1000, sec(60)),
+          backendFilter : noFilter, retryPolicy : noRetryPolicy, deadLetter : noDeadLetter,
+          retention : inf, backlog : noEntries, timers : [inf ; 1 ; delivering] >
+      < client(0) : Client | subscription : subscription(0), process : process(0),
+          wanted : config(topic(0), noFilter, noRetryPolicy),
+          settings : settings(inherit, noFilter, never, noMiddleware), errors : 0, raised : false,
+          mode : streaming, maxMessages : 1000, maxLease : sec(3600), extension : sec(10),
+          longest : sec(10), acks : 0, counted : 0, free : 2, running : nobody, queue : noQueue,
+          log : noLog, timers : [sec(9) ; sec(9) ; renewing] >
+      < process(0) : Process | clients : client(0), waitingFor : noOids, failed : noOids,
+          status : up, gracePeriod : sec(30), restarts : 1, connection : 0, closed : none,
+          timers : [inf ; sec(30) ; grace] >
+      [to process(0) from system : sigterm] } .
+ eq timeLimit = sec(120) .
+ eq signalTime(M) = uniform(0, sec(10)) .
+ eq failure(X, PM) = 0 .
+ eq loss(M) = 0 .
+
+ *** Is some message processed twice? How many of the 10? And how long after
+ *** the first time?
+ eq measuresOf(E)
+  = ("some message twice" is yes(repeated(E) > 0)), ("messages twice" is repeated(E)),
+    ("all processed" is yes(handled(E) == 10)), delays(E) .
+
+ op repeated : Events -> Nat .
+ eq repeated(E ; processedAgain(PM) at T in X ; E') = s repeated(E ; E') .
+ eq repeated(E) = 0 [owise] .
+
+ op handled : Events -> Nat .
+ eq handled(E ; processed(PM) at T in X ; E') = s handled(E ; E') .
+ eq handled(E) = 0 [owise] .
+
+ op delays : Events -> Measures .
+ eq delays(E ; processed(PM) at T in X ; E' ; processedAgain(PM) at T' in Y ; E'')
+  = ("seconds until the second time" is (sd(T', T) / sec(1))), delays(E ; E' ; E'') .
+ eq delays(E) = noMeasure [owise] .
+endom
+
+*** The handler takes from 100 ms to 2 s...
+omod SIGTERM is
+ inc SIGTERM-SCENARIO .
+
+ var  X : Oid .
+
+ eq handlerTime(X) = uniform(ms(100), sec(2)) .
+endom
+
+*** ...or from 10 to 50 ms
+omod SIGTERM-SHORT is
+ inc SIGTERM-SCENARIO .
+
+ var  X : Oid .
+
+ eq handlerTime(X) = uniform(ms(10), ms(50)) .
+endom

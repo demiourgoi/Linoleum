@@ -12,7 +12,7 @@
 )
 
 load model-checker.maude .
-load /home/juanrh/git/Linoleum/maude/linoleum/trace.maude .
+load trace.maude .
 load ltl_trace_monitor.maude .
 
 *** A sample property module that extends the alphabet with a proposition
@@ -21,12 +21,14 @@ mod LTL-TRACE-MONITOR-EXAMPLES is
   pr LTL-TRACE-MONITOR .
   pr STRING .
 
+  var  S : Object .
+  var  N : String .
+  vars M O : Oid .
+  var  K : Nat .
+
   *** atomic proposition: the span's gen_ai.operation.name attribute is N
   op opNamed : String -> Atom [ctor] .
 
-  vars M O : Oid .
-  var S : Object .
-  var N : String .
   ceq opNamed(N) holds spanStart(M, S) = true
     if attributeForKey("gen_ai.operation.name", S) == N .
   eq opNamed(N) holds spanStart(M, S) = false [owise] .
@@ -51,7 +53,6 @@ mod LTL-TRACE-MONITOR-EXAMPLES is
   eq endMsg = spanEnd(span("chat"), < span("chat") : Span | name : "chat" >) .
 
   op pairs : Nat -> MsgList .
-  var K : Nat .
   eq pairs(0) = mt .
   eq pairs(s(K)) = startMsg ;; endMsg ;; pairs(K) .
 endm

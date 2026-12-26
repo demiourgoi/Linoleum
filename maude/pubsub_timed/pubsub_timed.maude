@@ -6,10 +6,15 @@
 *** statistical model checking can later be derived from these same rules:
 ***  - a rule is triggered only by the arrival of a message to an object or by
 ***    the expiry of one of its timers;
-***  - a rule sets one timer at most, to a natural number;
-***  - fixed limits (leases, backoffs, grace period) are timers;
-***  - whatever takes a variable time (network, handlers, starting the
-***    process, the moment of a signal) is a message with a delay;
+***  - a rule sets one timer at most, to a natural number, except for [send]
+***    and [run], and for the timer of the next delivery of a subscription,
+***    which is at 0 when it can deliver and off when it
+***    cannot (design_decisions.md, 17);
+***  - what an object waits for (leases, backoffs, grace period, the next
+***    call, the next extension, starting again) is a timer. If the wait can
+***    take several times, the rule that sets the timer chooses one;
+***  - so is its own work: a handler, checking the connection;
+***  - what comes from others (network, signals) is a message with a delay;
 ***  - the state carries remaining times only, there is no global clock.
 ***
 *** What a rule sends is a sending task [M1 ; M2 ; ...]. The delays of the
@@ -24,6 +29,8 @@
 *** ../pubsub/pubsub.maude. This model also has:
 ***  - Several workers: a subscription delivers each message to any of the
 ***    clients that have a stream open with it. Nothing is assumed about which.
+***  - Messages in any order: a subscription gets each one with its own delay,
+***    and it delivers any of those available.
 ***  - Dead letter topic and message retention.
 ***  - The publisher of Relé (blocking or not, timeout) on top of the one of
 ***    Google, which repeats the calls that get no answer.
@@ -36,9 +43,6 @@
 ***    it asks for depends on how long its previous messages took.
 ***  - The check of the connection before opening each client.
 *** Simplifications:
-***  - Google's client looks for messages to extend also when it holds none. In
-***    the model it starts with the first message, which is the same: the first
-***    wait is what is left of a wait, from 0 to the longest one.
 ***  - An extension that is lost has no other effect. If it gets no answer at
 ***    all, Google's client also stops extending for up to 60 s; and if Pub/Sub
 ***    answers UNAVAILABLE for 60 s, the process ends.
@@ -59,9 +63,10 @@
 ***  - Only ACKs, extensions, calls to publish and their answers can be lost.
 ***  - Relé also stops with SIGINT and SIGTSTP. The hooks when a worker starts
 ***    and stops are out.
-***  - After max_lease_duration, Pub/Sub gives the credit back. It is not known
-***    whether the real one does.
-***  - A subscription delivers in order of arrival.
+***  - An ACK that is lost has no other effect. If it gets no answer at all,
+***    Google's client sends no other ACK for up to 60 s.
+***  - The backoff of a retry policy is its minimum or its maximum. Google says
+***    that it grows between them, but not how.
 ***  - Ordering keys, exactly-once delivery, push, seek and batches are out.
 
 load ../json/json.maude
@@ -70,126 +75,212 @@ fmod TIMED-DATA is
  pr JSON-OPS .
  pr QID .
 
- ************
- *** Time ***
- ************
  sorts TimeInf .
+ sort TimeSet .
+ sorts MsgId PubMsg .
+ sort Cond .
+ sort RetryPolicy .
+ sorts Phase Entry Backlog .
+ sorts Delivery Queue Deliveries .
+ sorts ErrorKind ErrorKindSet .
+ sorts Outcome Log .
+ sort Hook .
+ sorts Middleware Chain .
+ sort Reply .
+ sorts Result Results .
+ sort Settings .
+ sorts ClientMode ProcessStatus .
  subsort Nat < TimeInf .
+ subsort Nat < TimeSet .
+ subsort Qid < MsgId .
+ subsort Filter < Cond .
+ subsort Entry < Backlog .
+ subsort Delivery < Queue Deliveries .
+ subsort ErrorKind < ErrorKindSet .
+ subsort Outcome < Log .
+ subsort Middleware < Chain .
+ subsort Result < Results .
+
  op inf : -> TimeInf [ctor] .
 
- vars T T' : Nat .
- var  TI : TimeInf .
- op minimum : TimeInf TimeInf -> TimeInf [comm] .
- eq minimum(inf, TI) = TI .
- eq minimum(T, T') = min(T, T') .
- op minus : TimeInf Nat -> TimeInf .
- eq minus(inf, T) = inf .
- eq minus(T, T') = sd(T, min(T, T')) .
-
  *** Finite sets of delays
- sort TimeSet .
- subsort Nat < TimeSet .
  op noTime : -> TimeSet [ctor] .
  op _,_ : TimeSet TimeSet -> TimeSet [ctor assoc comm id: noTime prec 99] .
- eq T, T = T .
-
- ****************
- *** Messages ***
- ****************
 
  *** Published message: its messageId, data, attributes. If the publisher of
  *** Google repeats a call, Pub/Sub gives a new messageId to each copy
- sorts MsgId PubMsg .
- subsort Qid < MsgId .
  op copy : Qid NzNat -> MsgId [ctor] .
  op m : MsgId Value Value -> PubMsg [ctor] .
- op nameOf : MsgId -> Qid .
- eq nameOf(QI:Qid) = QI:Qid .
- eq nameOf(copy(QI:Qid, N:NzNat)) = QI:Qid .
- op nth : PubMsg Nat -> PubMsg .
- eq nth(PM:PubMsg, 0) = PM:PubMsg .
- eq nth(m(QI:Qid, D, A), N:NzNat) = m(copy(QI:Qid, N:NzNat), D, A) .
- op original : PubMsg -> PubMsg .
- eq original(m(QI, D, A)) = m(nameOf(QI), D, A) .
+
  *** Payloads that are not JSON, and not even UTF-8
  ops corrupt notUtf8 : -> Value [ctor] .
 
- vars A D : Value .
- vars QI QI' : MsgId .
- var  F : Filter .
- vars C C' : Cond .
-
  *** Conditions over the attributes, as in pubsub.maude
- sort Cond .
- subsort Filter < Cond .
  ops never inherit : -> Cond [ctor] .
- op holds : PubMsg Cond -> Bool .
- eq holds(m(QI, D, A), F) = eval(A, F) .
- eq holds(m(QI, D, A), never) = false .
- op effective : Cond Cond -> Cond .
- eq effective(inherit, C') = C' .
- eq effective(C, C') = C [owise] .
-
- *** Number of deliveries of a message (delivery_attempt). Backoffs stop
- *** growing at the maximum, so the exact number is irrelevant from then on:
- *** after 8 the count alternates between 7 and 8. The state space is finite
- *** and two consecutive deliveries are still told apart. This requires that
- *** the backoff reaches its maximum in 7 deliveries, see finiteBackoff.
- var  N : Nat .
- op nextAttempt : Nat -> Nat .
- eq nextAttempt(N) = if N == 8 then 7 else s N fi .
 
  *** Retry policy (minimum_backoff, maximum_backoff, in ms)
- sort RetryPolicy .
  op noRetryPolicy : -> RetryPolicy [ctor] .
  op retryPolicy : NzNat NzNat -> RetryPolicy [ctor] .
- var  RP : RetryPolicy .
- vars Min Max : NzNat .
- op backoff : RetryPolicy Nat -> Nat .
- eq backoff(noRetryPolicy, N) = 0 .
- eq backoff(retryPolicy(Min, Max), N) = min(Max, Min * (2 ^ sd(N, 1))) .
- op finiteBackoff : RetryPolicy -> Bool .
- eq finiteBackoff(noRetryPolicy) = true .
- eq finiteBackoff(retryPolicy(Min, Max)) = Min * 64 >= Max .
 
- *** Backlog of a subscription, in order of arrival. The time that is left
+ *** Backlog of a subscription. The order means nothing. The time that is left
  *** is in the timers of the subscription.
  ***  - available: can be delivered
- ***  - leased: delivered, and its lease is not over
+ ***  - leased(CL): delivered, and its lease is not over. It takes a credit of
+ ***    the stream of CL, or of none if that stream is closed (noClient). It is in
+ ***    TIMED-SYNTAX, because it names an object
  ***  - waiting: backoff of the retry policy
- sorts Phase Entry Backlog .
- subsort Entry < Backlog .
- ops available leased waiting : -> Phase [ctor] .
+ ops available waiting : -> Phase [ctor] .
  op [_,_,_] : PubMsg Phase Nat -> Entry [ctor] .
  op noEntries : -> Backlog [ctor] .
  op __ : Backlog Backlog -> Backlog [ctor assoc id: noEntries] .
 
- vars B B' : Backlog .
- vars PM PM' : PubMsg .
- op anyAvailable : Backlog -> Bool .
- eq anyAvailable(B [PM, available, N] B') = true .
- eq anyAvailable(B) = false [owise] .
-
  *** Deliveries: message and attempt. As a list, the queue of a client; as a
  *** set, for example those that its threads are running
- sorts Delivery Queue Deliveries .
- subsort Delivery < Queue Deliveries .
  op d : PubMsg Nat -> Delivery [ctor] .
  op noQueue : -> Queue [ctor] .
  op _;_ : Queue Queue -> Queue [ctor assoc id: noQueue] .
  op nobody : -> Deliveries [ctor] .
  op _&_ : Deliveries Deliveries -> Deliveries [ctor assoc comm id: nobody] .
 
- vars DE DE' : Delivery .
- var  Q : Queue .
+ *** Kinds of exception
+ *** transient: retrying can fix it; unrecoverable: UnrecoverableException;
+ ops transient unrecoverable : -> ErrorKind [ctor] .
+ op noKinds : -> ErrorKindSet [ctor] .
+ op __ : ErrorKindSet ErrorKindSet -> ErrorKindSet [ctor assoc comm id: noKinds] .
+
+ *** What happened with each message. The log does not count beyond two
+ *** and has no times, so it does not make the state space infinite
+ ops processed processedAgain failed unrecoverable filtered undecodable escaped interrupted
+     : PubMsg -> Outcome [ctor] .
+
+ *** For a publisher: confirmed; the timeout is over; an exception reaches
+ *** the application; Google's client gives up, or Pub/Sub refuses it
+ ops published timedOut raisedToApp givenUp : PubMsg -> Outcome [ctor] .
+ op noLog : -> Log [ctor] .
+ op _|_ : Log Log -> Log [ctor assoc comm id: noLog] .
+
+ *** The hooks of Relé that can change what happens to a message
+ ops prePublish postPublishSuccess postPublishFailure
+     preProcess postSuccess postFailure postProcess : -> Hook [ctor] .
+
+ *** The middlewares, in order. What matters of each one:
+ ***  - unrecoverableMiddleware: it ACKs the UnrecoverableException
+ ***  - nackOn(kinds): not in Relé, the application NACKs those exceptions
+ ***  - raisesIn(hook, C): that hook raises an exception with the messages
+ ***    that satisfy C
+ op unrecoverableMiddleware : -> Middleware [ctor] .
+ op nackOn : ErrorKindSet -> Middleware [ctor] .
+ op raisesIn : Hook Cond -> Middleware [ctor] .
+ op noMiddleware : -> Chain [ctor] .
+ op _>>_ : Chain Chain -> Chain [ctor assoc id: noMiddleware prec 60] .
+
+ *** What the client ends up sending:
+ ***  - ack or nack
+ ***  - hold: neither, so it goes on extending the lease
+ ops doAck doNack doHold : -> Reply [ctor] .
+
+ *** result(outcomes, reply, does an exception escape from Relé?, transient
+ *** exceptions that can still happen). When one escapes, the client NACKs
+ op result : Log Reply Bool Nat -> Result [ctor] .
+ op noResult : -> Results [ctor] .
+ op _||_ : Results Results -> Results [ctor assoc comm id: noResult] .
+
+ *** Settings of a handler and of Relé: filter_by, FILTER_SUBS_BY, messages
+ *** that raise UnrecoverableException, MIDDLEWARE
+ op settings : Cond Cond Cond Chain -> Settings [ctor] .
+
+ *** streaming; finishing (runs and acks what it has; what comes is held but
+ *** not run);
+ *** closed (sends neither acks nor nacks)
+ ops streaming finishing closed : -> ClientMode [ctor] .
+
+ *** starting: creating the subscriptions; checking: checking its connection
+ *** before opening the next client; opening: opening it; draining: waiting for
+ *** the running handlers
+ ops starting checking opening up draining down : -> ProcessStatus [ctor] .
+
  vars DS DS' : Deliveries .
- *** Is it the current lease of its message?
- op current : Delivery Backlog -> Bool .
- eq current(d(PM, N), B [PM, leased, N] B') = true .
- eq current(DE, B) = false [owise] .
+ vars Min Max NZ : NzNat .
+ var  EKS : ErrorKindSet .
+ vars DE DE' : Delivery .
+ var  RP : RetryPolicy .
+ vars C C' G I : Cond .
+ vars PM PM' : PubMsg .
+ var  MW : Middleware .
+ vars T T' N K : Nat .
+ vars QI QI' : MsgId .
+ vars B B' : Backlog .
+ var  EK : ErrorKind .
+ var  TI : TimeInf .
+ vars A D : Value .
+ var  O : Outcome .
+ vars H H' : Hook .
+ var  F : Filter .
+ vars L L' : Log .
+ var  CH : Chain .
+ var  RE : Reply .
+ var  Q : Queue .
+ var  ID : Qid .
+
+ eq T, T = T .
+
+ eq O | O = O .
+
+ ************
+ *** Time ***
+ ************
+
+ op minimum : TimeInf TimeInf -> TimeInf [comm] .
+ eq minimum(inf, TI) = TI .
+ eq minimum(T, T') = min(T, T') .
+
+ op minus : TimeInf Nat -> TimeInf .
+ eq minus(inf, T) = inf .
+ eq minus(T, T') = sd(T, min(T, T')) .
+
+ ****************
+ *** Messages ***
+ ****************
+
+ op nameOf : MsgId -> Qid .
+ eq nameOf(ID) = ID .
+ eq nameOf(copy(ID, NZ)) = ID .
+
+ op nth : PubMsg Nat -> PubMsg .
+ eq nth(PM, 0) = PM .
+ eq nth(m(ID, D, A), NZ) = m(copy(ID, NZ), D, A) .
+
+ op original : PubMsg -> PubMsg .
+ eq original(m(QI, D, A)) = m(nameOf(QI), D, A) .
+
+ op holds : PubMsg Cond -> Bool .
+ eq holds(m(QI, D, A), F) = eval(A, F) .
+ eq holds(m(QI, D, A), never) = false .
+
+ op effective : Cond Cond -> Cond .
+ eq effective(inherit, C') = C' .
+ eq effective(C, C') = C [owise] .
+
+ *** Number of deliveries of a message (delivery_attempt). Without a dead
+ *** letter topic nothing depends on it, so after 8 the count alternates
+ *** between 7 and 8. The state space is finite and two consecutive deliveries
+ *** are still told apart.
+ op nextAttempt : Nat -> Nat .
+ eq nextAttempt(N) = if N == 8 then 7 else s N fi .
+
+ *** The wait after a NACK or the end of a lease: the shortest or the longest
+ op backoffs : RetryPolicy -> TimeSet .
+ eq backoffs(noRetryPolicy) = noTime .
+ eq backoffs(retryPolicy(Min, Max)) = Min, Max .
+
+ op anyAvailable : Backlog -> Bool .
+ eq anyAvailable(B [PM, available, N] B') = true .
+ eq anyAvailable(B) = false [owise] .
+
  op _isIn_ : Delivery Deliveries -> Bool .
  eq DE isIn (DE & DS) = true .
  eq DE isIn DS = false [owise] .
+
  op size : Deliveries -> Nat .
  eq size(nobody) = 0 .
  eq size(DE & DS) = s size(DS) .
@@ -198,39 +289,18 @@ fmod TIMED-DATA is
  *** Outcome of the handlers  ***
  ********************************
 
- *** Kinds of exception
- sorts ErrorKind ErrorKindSet .
- subsort ErrorKind < ErrorKindSet .
- *** transient: retrying can fix it; unrecoverable: UnrecoverableException;
- ops transient unrecoverable : -> ErrorKind [ctor] .
- op noKinds : -> ErrorKindSet [ctor] .
- op __ : ErrorKindSet ErrorKindSet -> ErrorKindSet [ctor assoc comm id: noKinds] .
- var  EK : ErrorKind .
- var  EKS : ErrorKindSet .
  op _in_ : ErrorKind ErrorKindSet -> Bool .
  eq EK in EK EKS = true .
  eq EK in EKS = false [owise] .
 
- *** What happened with each message. The log does not count beyond two
- *** and has no times, so it does not make the state space infinite
- sorts Outcome Log .
- subsort Outcome < Log .
- ops processed processedAgain failed unrecoverable filtered undecodable escaped interrupted
-     : PubMsg -> Outcome [ctor] .
- *** For a publisher: confirmed; the timeout is over; an exception reaches
- *** the application; Google's client gives up, or Pub/Sub refuses it
- ops published timedOut raisedToApp givenUp : PubMsg -> Outcome [ctor] .
- op noLog : -> Log [ctor] .
- op _|_ : Log Log -> Log [ctor assoc comm id: noLog] .
- var  O : Outcome .
- var  L : Log .
- eq O | O = O .
  op add : Outcome Log -> Log .
  eq add(processed(PM), L | processed(PM)) = L | processed(PM) | processedAgain(PM) .
  eq add(O, L) = L | O [owise] .
+
  op addAll : Log Log -> Log .
  eq addAll(noLog, L) = L .
- eq addAll(O | L':Log, L) = addAll(L':Log, add(O, L)) .
+ eq addAll(O | L', L) = addAll(L', add(O, L)) .
+
  op interrupt : Deliveries Log -> Log .
  eq interrupt(nobody, L) = L .
  eq interrupt(d(PM, N) & DS, L) = interrupt(DS, L | interrupted(PM)) .
@@ -239,41 +309,16 @@ fmod TIMED-DATA is
  *** Middlewares ***
  *******************
 
- *** The hooks of Relé that can change what happens to a message
- sort Hook .
- ops prePublish postPublishSuccess postPublishFailure
-     preProcess postSuccess postFailure postProcess : -> Hook [ctor] .
- *** The middlewares, in order. What matters of each one:
- ***  - unrecoverableMiddleware: it ACKs the UnrecoverableException
- ***  - nackOn(kinds): not in Relé, the application NACKs those exceptions
- ***  - raisesIn(hook, C): that hook raises an exception with the messages
- ***    that satisfy C
- sorts Middleware Chain .
- subsort Middleware < Chain .
- op unrecoverableMiddleware : -> Middleware [ctor] .
- op nackOn : ErrorKindSet -> Middleware [ctor] .
- op raisesIn : Hook Cond -> Middleware [ctor] .
- op noMiddleware : -> Chain [ctor] .
- op _>>_ : Chain Chain -> Chain [ctor assoc id: noMiddleware prec 60] .
- vars H H' : Hook .
- var  CH : Chain .
- var  MW : Middleware .
  *** Does the hook end with an exception?
  op raises : Hook PubMsg Chain -> Bool .
  eq raises(H, PM, noMiddleware) = false .
  eq raises(H, PM, raisesIn(H', C) >> CH) = (H == H' and holds(PM, C)) or raises(H, PM, CH) .
  eq raises(H, PM, MW >> CH) = raises(H, PM, CH) [owise] .
 
- *** What the client ends up sending:
- ***  - ack or nack
- ***  - hold: neither, so it goes on extending the lease
- sort Reply .
- ops doAck doNack doHold : -> Reply [ctor] .
  *** Reply of the hooks post_process_message_failure to an exception. If one
  *** of them raises another one, those that come later are not called. Only
  *** the first ack or nack of a message counts
  op onFailure : ErrorKind PubMsg Reply Chain -> Reply .
- var  RE : Reply .
  eq onFailure(EK, PM, RE, noMiddleware) = RE .
  eq onFailure(EK, PM, doHold, unrecoverableMiddleware >> CH)
   = if EK == unrecoverable then doAck else onFailure(EK, PM, doHold, CH) fi .
@@ -283,24 +328,10 @@ fmod TIMED-DATA is
   = if H == postFailure and holds(PM, C) then RE else onFailure(EK, PM, RE, CH) fi .
  eq onFailure(EK, PM, RE, MW >> CH) = RE [owise] .
 
- *** result(outcomes, reply, does an exception escape from Relé?, transient
- *** exceptions that can still happen). When one escapes, the client NACKs
- sorts Result Results .
- subsort Result < Results .
- op result : Log Reply Bool Nat -> Result [ctor] .
- op noResult : -> Results [ctor] .
- op _||_ : Results Results -> Results [ctor assoc comm id: noResult] .
- vars K : Nat .
  op ends : Outcome PubMsg Reply Bool Nat -> Result .
  eq ends(O, PM, RE, false, K) = result(O, RE, false, K) .
  eq ends(O, PM, RE, true, K)
   = result(O | escaped(PM), if RE == doHold then doNack else RE fi, true, K) .
-
- *** Settings of a handler and of Relé: filter_by, FILTER_SUBS_BY, messages
- *** that raise UnrecoverableException, MIDDLEWARE
- sort Settings .
- op settings : Cond Cond Cond Chain -> Settings [ctor] .
- vars G I : Cond .
 
  op callsHandler : PubMsg Settings -> Bool .
  eq callsHandler(m(QI, D, A), settings(C, G, I, CH))
@@ -330,49 +361,38 @@ fmod TIMED-DATA is
          (if K == 0 then noResult
           else ends(failed(m(QI, D, A)), m(QI, D, A), onFailure(transient, m(QI, D, A), doHold, CH),
                     failureRaises(m(QI, D, A), CH), sd(K, 1)) fi) fi fi fi fi .
+
  ops successRaises failureRaises : PubMsg Chain -> Bool .
  eq successRaises(PM, CH) = raises(postSuccess, PM, CH) or raises(postProcess, PM, CH) .
  eq failureRaises(PM, CH) = raises(postFailure, PM, CH) or raises(postProcess, PM, CH) .
-
- sorts ClientMode ProcessStatus .
- *** streaming; finishing (runs and acks what it has; what comes is held but
- *** not run);
- *** closed (sends neither acks nor nacks)
- ops streaming finishing closed : -> ClientMode [ctor] .
- *** starting: creating the subscriptions; checking: checking its connection
- *** before opening the next client; opening: opening it; draining: waiting for
- *** the running handlers
- ops starting checking opening up draining down : -> ProcessStatus [ctor] .
 endfm
 
 omod TIMED-ACTORS is
  pr TIMED-DATA .
 
- ***********************************
- *** Timers, messages and delays ***
- ***********************************
+ sorts Timer Timers TimerData .
+ sort Content .
+ sorts MsgList STask DlyMsg .
+ sort System .
+ sort LossKinds .
+ subsort Timer < Timers .
+ subsort Msg < MsgList .
+ subsorts STask DlyMsg < Configuration .
 
  *** [time to expiration ; period ; data]
- sorts Timer Timers TimerData .
- subsort Timer < Timers .
  op [_;_;_] : TimeInf NzNat TimerData -> Timer [ctor] .
  op noTimer : -> Timers [ctor] .
  op __ : Timers Timers -> Timers [ctor assoc comm id: noTimer] .
 
- sort Content .
  msg to_from_:_ : Oid Oid Content -> Msg .
 
  *** dly(M, T): M arrives in T ms. REDUCED-LATE-* uses dly with several times,
  *** for a delay that has not been chosen yet
- sorts MsgList STask DlyMsg .
- subsort Msg < MsgList .
- subsorts STask DlyMsg < Configuration .
  op nil : -> MsgList [ctor] .
  op _;_ : MsgList MsgList -> MsgList [ctor assoc id: nil] .
  op [_] : MsgList -> STask [ctor] .
  op dly : Msg TimeSet -> DlyMsg [ctor] .
 
- sort System .
  op {_} : Configuration -> System [ctor] .
 
  *** Objects with timers
@@ -382,27 +402,33 @@ omod TIMED-ACTORS is
  *** otherwise nothing guarantees that a message ever arrives
  class Network | losses : Nat, kinds : LossKinds .
  op net : -> Oid [ctor] .
- sort LossKinds .
+
  *** acks, extensions, calls to publish and their answers
  ops nothing acks extensions requests responses : -> LossKinds [ctor] .
  op __ : LossKinds LossKinds -> LossKinds [ctor assoc comm id: nothing] .
+
  vars LK LK' : LossKinds .
+ var  CF : Configuration .
+ var  TD : TimerData .
+ vars T T' K : Nat .
+ var  TI : TimeInf .
+ var  ML : MsgList .
+ var  VS : TimeSet .
+ var  TS : Timers .
+ var  OB : Object .
+ var  P : NzNat .
+ var  X : Oid .
+ var  M : Msg .
+
+ ***********************************
+ *** Timers, messages and delays ***
+ ***********************************
+
  op _among_ : LossKinds LossKinds -> Bool .
  eq LK among LK LK' = true .
  eq LK among LK' = false [owise] .
- op canBeLost : Msg LossKinds -> Bool .
 
- vars T T' : Nat .
- var  TI : TimeInf .
- var  P : NzNat .
- var  TD : TimerData .
- var  TS : Timers .
- var  X : Oid .
- var  M : Msg .
- var  ML : MsgList .
- var  CF : Configuration .
- var  OB : Object .
- var  VS : TimeSet .
+ op canBeLost : Msg LossKinds -> Bool .
 
  op mte : Configuration -> TimeInf .
  eq mte(none) = inf .
@@ -411,9 +437,11 @@ omod TIMED-ACTORS is
  eq mte(dly(M, VS) CF) = minimum(first(VS), mte(CF)) .
  eq mte(< X : Timed | timers : TS > CF) = minimum(mteTimers(TS), mte(CF)) .
  eq mte(OB CF) = mte(CF) [owise] .
+
  op first : TimeSet -> TimeInf .
  eq first(noTime) = inf .
  eq first((T, VS)) = minimum(T, first(VS)) .
+
  op mteTimers : Timers -> TimeInf .
  eq mteTimers(noTimer) = inf .
  eq mteTimers([TI ; P ; TD] TS) = minimum(TI, mteTimers(TS)) .
@@ -424,36 +452,51 @@ omod TIMED-ACTORS is
  eq timeEffect(< X : Timed | timers : TS > CF, T)
   = < X : Timed | timers : elapse(TS, T) > timeEffect(CF, T) .
  eq timeEffect(OB CF, T) = OB timeEffect(CF, T) [owise] .
+
  op earlier : TimeSet Nat -> TimeSet .
  eq earlier(noTime, T) = noTime .
  eq earlier((T', VS), T) = sd(T', T), earlier(VS, T) .
+
  op elapse : Timers Nat -> Timers .
  eq elapse(noTimer, T) = noTimer .
  eq elapse([TI ; P ; TD] TS, T) = [minus(TI, T) ; P ; TD] elapse(TS, T) .
 
- *** The only rule that advances time
- crl [tick] : { CF } => { timeEffect(CF, T) } if T := mte(CF) /\ T > 0 .
-
  *** Delays with which a message can arrive
  op values : Msg -> TimeSet .
- var  K : Nat .
+
  *** The same for the waits of Google's publisher before the call K; and those
  *** of a set that end before some time
  op retryDelay : NzNat -> TimeSet .
+
+ *** Time until a process that has ended starts again
+ op restartDelay : -> TimeSet .
+
+ *** Work of an object: the handler of a client; the middlewares, if it is not
+ *** called; checking the connection
+ op handlerDelay : Oid -> TimeSet .
+ ops dispatchDelay connectDelay checkDelay : -> TimeSet .
+
+ *** Waits of the client until it extends the leases again
+ op renewDelay : NzNat -> TimeSet .
  op before : TimeInf TimeSet -> TimeSet .
  eq before(inf, VS) = noTime .
  eq before(K, noTime) = noTime .
  eq before(K, (T, VS)) = (if T < K then T else noTime fi), before(K, VS) .
+
+ *** The only rule that advances time
+ crl [tick] : { CF } => { timeEffect(CF, T) } if T := mte(CF) /\ T > 0 .
 endom
 
 *** The network, with the rules of the paper
 omod TIMED-NETWORK is
  inc TIMED-ACTORS .
- var  M : Msg .
- var  ML : MsgList .
- vars T K : Nat .
- var  VS : TimeSet .
+
  var  LK : LossKinds .
+ var  ML : MsgList .
+ var  VS : TimeSet .
+ vars T K : Nat .
+ var  M : Msg .
+
  crl [sendDelayed] : [M ; ML] => dly(M, T) [ML] if T, VS := values(M) .
  rl [sendNil] : [nil] => none .
  rl [msgArrival] : dly(M, 0) => M .
@@ -467,7 +510,19 @@ omod TIMED-SYNTAX is
  inc TIMED-ACTORS .
 
  sort OidList .
+ sorts Publication Outbox .
+ sorts Call Calls .
+ sorts Stream Streams .
+ sort SubConfig .
+ sort Numbers .
+ sort SetupStep .
+ sort DeadLetter .
  subsort Oid < OidList .
+ subsort Publication < Outbox .
+ subsort Call < Calls .
+ subsort Stream < Streams .
+ subsort Nat < Numbers .
+
  op noOids : -> OidList [ctor] .
  op __ : OidList OidList -> OidList [ctor assoc id: noOids] .
 
@@ -478,32 +533,26 @@ omod TIMED-SYNTAX is
  *** and time (ms) until the next one; if it is blocking, since the call ends.
  *** blocking, timeout and raiseException are the arguments of publish. google:
  *** its publisher client
- sorts Publication Outbox .
- subsort Publication < Outbox .
  op pub : Oid PubMsg NzNat -> Publication [ctor] .
  op noPubs : -> Outbox [ctor] .
  op _;_ : Outbox Outbox -> Outbox [ctor assoc id: noPubs] .
  class Publisher | outbox : Outbox, google : Oid, blocking : Bool, timeout : NzNat,
                    raiseException : Bool, middlewares : Chain, log : Log .
  subclass Publisher < Timed .
+
  *** Its only timer: until the next publication, or the timeout of this one
  op nextPub : -> TimerData [ctor] .
  op waitingFor : PubMsg NzNat -> TimerData [ctor] .
 
  *** Publisher client of Google. Each message of calls is on its way to
- *** Pub/Sub, with the number of calls so far. Timers: one call, all of them
+ *** Pub/Sub, with the number of calls so far. Timers: one call, all of them, and
+ *** the wait before the next call
  class PublisherClient | publisher : Oid, calls : Calls, log : Log .
  subclass PublisherClient < Timed .
- sorts Call Calls .
- subsort Call < Calls .
  op call : Oid PubMsg Nat -> Call [ctor] .
  op noCalls : -> Calls [ctor] .
  op __ : Calls Calls -> Calls [ctor assoc comm id: noCalls] .
- ops oneCall allCalls : PubMsg -> TimerData [ctor] .
- *** Default settings of google-cloud-pubsub
- ops callTimeout totalTimeout : -> NzNat .
- eq callTimeout = 60000 .
- eq totalTimeout = 600000 .
+ ops oneCall allCalls nextCall : PubMsg -> TimerData [ctor] .
 
  class Topic | exists : Bool, subscriptions : OidList .
 
@@ -511,14 +560,15 @@ omod TIMED-SYNTAX is
  *** more messages each one accepts (flow control) and the ack deadline that
  *** it asked for. Each delivered or waiting message has a timer delivery(PM),
  *** with the end of its lease or of its backoff; with a retention, every
- *** message has another one
+ *** message has another one. The timer delivering is for the next delivery:
+ *** at 0 if there is a message available and a client that accepts it, off if
+ *** not. Every rule that changes the backlog or the streams sets it again
  class Subscription | exists : Bool, streams : Streams, backendFilter : Cond,
                       retryPolicy : RetryPolicy, deadLetter : DeadLetter,
                       retention : TimeInf, backlog : Backlog .
  subclass Subscription < Timed .
  ops delivery retained : PubMsg -> TimerData [ctor] .
- sorts Stream Streams .
- subsort Stream < Streams .
+ op delivering : -> TimerData [ctor] .
  op stream : Oid Nat NzNat -> Stream [ctor] .
  op noStreams : -> Streams [ctor] .
  op __ : Streams Streams -> Streams [ctor assoc comm id: noStreams] .
@@ -530,73 +580,77 @@ omod TIMED-SYNTAX is
  *** is told only about the first one. extension: for how long it extends the
  *** leases each time; longest: what it would be now, from what its messages
  *** have taken; acks: how many it has acked since it opened; counted: how many
- *** there were when extension was calculated. leaser: it extends the leases now and then since this
- *** delivery; nobody, if it has none. wanted: what @sub says about the
- *** subscription
+ *** there were when extension was calculated. Timer renewing: while it is open, it
+ *** extends the leases of all that it holds now and then. wanted: what @sub says
+ *** about the subscription
  class Client | subscription : Oid, process : Oid, wanted : SubConfig, settings : Settings,
                 errors : Nat, raised : Bool, mode : ClientMode, maxMessages : Nat, maxLease : NzNat,
-                extension : NzNat, longest : NzNat, acks : Nat, counted : Nat, leaser : Deliveries, free : Nat, running : Deliveries, queue : Queue, log : Log .
+                extension : NzNat, longest : NzNat, acks : Nat, counted : Nat,
+                free : Nat, running : Deliveries, queue : Queue, log : Log .
  subclass Client < Timed .
  op held : Delivery -> TimerData [ctor] .
+ op renewing : -> TimerData [ctor] .
+ op handling : Delivery -> TimerData [ctor] .
+
  *** Topic, backend_filter_by, retry_policy
- sort SubConfig .
  op config : Oid Cond RetryPolicy -> SubConfig [ctor] .
- *** Google's client: ack deadline of the streams, limits of the extensions
- ops streamDeadline minExtension maxExtension : -> NzNat .
- eq streamDeadline = 60000 .
- eq minExtension = 10000 .
- eq maxExtension = 600000 .
 
  *** Worker process. waitingFor: clients that have not finished yet, or, when
  *** it starts, whose subscription has not been checked or that have not opened
- *** yet; failed: clients from which an exception has escaped before all are
- *** open; restarts: how many times it can still be started, inf without limit
+ *** yet; failed: clients from which an exception has escaped, and it has not
+ *** looked at them yet; restarts: how many times it can still be started, inf without limit.
+ *** Its only timer: the grace period; checking the connection; until it looks
+ *** at its clients, if some has failed; or, when it is down, until it starts again. Each time that it starts it opens another
+ *** connection to Pub/Sub, with a number: connection; closed: connections of
+ *** processes that ended before the answer to their last call
  class Process | clients : OidList, waitingFor : OidList, failed : OidList,
-                 status : ProcessStatus, gracePeriod : NzNat, restarts : TimeInf .
+                 status : ProcessStatus, gracePeriod : NzNat, restarts : TimeInf,
+                 connection : Nat, closed : Numbers .
  subclass Process < Timed .
- op grace : -> TimerData [ctor] .
+ ops grace checkingNet looking restarting : -> TimerData [ctor] .
 
- *** From a publisher to its client: send; from the client to itself, to make
- *** the next call, after one of these waits; and the result
+ *** The client X in a connection. Pub/Sub answers to the connection where the
+ *** call was made
+ op _via_ : Oid Nat -> Oid [ctor prec 30] .
+
+ *** The number of a connection is free again when nothing can come from it
+ op none : -> Numbers [ctor] .
+ op _;_ : Numbers Numbers -> Numbers [ctor assoc comm id: none] .
+
+ *** From a publisher to its client: send; and the result
  op send : Oid PubMsg -> Content [ctor] .
- op nextCall : PubMsg Nat TimeSet -> Content [ctor] .
  ops succeeded gaveUp : PubMsg -> Content [ctor] .
+
  *** To topics and subscriptions; answers of a topic
  ops publish accepted refused : PubMsg -> Content [ctor] .
+
  *** Creation of a subscription, step by step: Relé tries to create it; if the
  *** topic does not exist, it creates the topic and tries again. From the
  *** process to a client, and from this to the topic; if there is a topic, from
  *** this to the subscription, and back when it is created
- sort SetupStep .
  ops firstTry newTopic secondTry : -> SetupStep [ctor] .
  op setup : SetupStep -> Content [ctor] .
  op createSubscription : Oid SubConfig SetupStep -> Content [ctor] .
  op createTopic : -> Content [ctor] .
  op updateOrCreate : SubConfig SetupStep -> Content [ctor] .
  op attach : -> Content [ctor] .
+
  *** The answers to the client, and from this to the process: next, the step
  *** that follows
  ops noTopic topicCreated alreadyExists ready : -> Content [ctor] .
  op next : SetupStep -> Content [ctor] .
+
  *** From a client to its subscription. An extension is for several deliveries,
  *** and says for how long from now
  ops ack nack : Delivery -> Content [ctor] .
  op extend : Deliveries NzNat -> Content [ctor] .
  op openStream : Nat NzNat -> Content [ctor] .
  op closeStream : -> Content [ctor] .
- op credit : -> Content [ctor] .
- *** From a subscription to itself: there may be more to deliver
- op more : -> Content [ctor] .
- *** From a subscription to its client, and from a client to itself: it has
- *** finished with the delivery. The boolean says whether the handler was
- *** called, because its duration depends on it
+
+ *** From a subscription to its client
  op deliver : Delivery -> Content [ctor] .
- op done : Delivery Bool -> Content [ctor] .
- *** From a client to itself: it is time to extend the leases again. With the
- *** delivery that began it, and the extension of the last time
- op renew : Delivery NzNat -> Content [ctor] .
- *** Between a process and its clients, from the process to itself (it has
- *** started again; it has checked that there is connection) and signals from
+
+ *** Between a process and its clients, and signals from
  *** the system. offline: a check of the connection fails, one of those that
  *** Relé does before opening each client, or now and then. setupFailed: an
  *** exception while the subscriptions are created. From the system, there is no
@@ -604,58 +658,114 @@ omod TIMED-SYNTAX is
  *** client, something that it creates already exists
  ops open close finish kill : -> Content [ctor] .
  ops opened escaped ended : -> Content [ctor] .
- ops started connected : -> Content [ctor] .
  ops sigterm sigkill offline setupFailed : -> Content [ctor] .
-
- vars X Y S TN : Oid .
- var  OS : OidList .
- var  C : Content .
- var  D : Delivery .
- var  PM : PubMsg .
- var  N : Nat .
 
  *** deadLetter(topic, first, last). After max_delivery_attempts, Pub/Sub
  *** moves the message to another topic, but the count is only approximate:
  *** it does it after some delivery between the first and the last one. As
  *** there is a last delivery, all of them can be counted
- sort DeadLetter .
  op noDeadLetter : -> DeadLetter [ctor] .
  op deadLetter : Oid Nat Nat -> DeadLetter [ctor] .
- vars J K : Nat .
+
+ *** Delivered to a client
+ op leased : Oid -> Phase [ctor] .
+ op noClient : -> Oid [ctor] .
+
  var  DL : DeadLetter .
+ var  DS : Deliveries .
+ vars X Y S TN : Oid .
+ vars B B' : Backlog .
+ var  LK : LossKinds .
+ var  OS : OidList .
+ var  D : Delivery .
+ var  SS : Streams .
+ vars AD P : NzNat .
+ var  NS : Numbers .
+ var  C : Content .
+ var  PM : PubMsg .
+ vars N J K : Nat .
+ var  PH : Phase .
+ var  I : MsgId .
+ var  V : Value .
+ var  A : JSON .
+ var  M : Msg .
+
+ *** Messages that the network can lose
+ eq canBeLost(to S from X : ack(D), LK) = acks among LK .
+ eq canBeLost(to S from X : extend(DS, P), LK) = extensions among LK .
+ eq canBeLost(to TN from google(N) : publish(PM), LK) = requests among LK .
+ eq canBeLost(to X from TN : accepted(PM), LK) = responses among LK .
+ eq canBeLost(M, LK) = false [owise] .
+
+ *** Default settings of google-cloud-pubsub
+ ops callTimeout totalTimeout : -> NzNat .
+ eq callTimeout = 60000 .
+ eq totalTimeout = 600000 .
+
+ *** Google's client: ack deadline of the streams, limits of the extensions
+ ops streamDeadline minExtension maxExtension : -> NzNat .
+ eq streamDeadline = 60000 .
+ eq minExtension = 10000 .
+ eq maxExtension = 600000 .
+
+ op firstFree : Nat Numbers -> Nat .
+ eq firstFree(N, N ; NS) = firstFree(s N, NS) .
+ eq firstFree(N, NS) = N [owise] .
+
+ *** While a process creates its subscriptions, there is always one answer to come
+ op closedIf : Bool Nat -> Numbers .
+ eq closedIf(true, N) = N .
+ eq closedIf(false, N) = none .
+
  op nextAttempt : Nat DeadLetter -> Nat .
  eq nextAttempt(N, noDeadLetter) = nextAttempt(N) .
  eq nextAttempt(N, deadLetter(TN, J, K)) = s N .
+
  ops canForward mustForward : Nat DeadLetter -> Bool .
  eq canForward(N, noDeadLetter) = false .
  eq canForward(N, deadLetter(TN, J, K)) = N >= J .
  eq mustForward(N, noDeadLetter) = false .
  eq mustForward(N, deadLetter(TN, J, K)) = N >= K .
+
  op topicOf : DeadLetter -> Oid .
  eq topicOf(deadLetter(TN, J, K)) = TN .
+
  *** The attributes that Pub/Sub adds: source subscription and deliveries
  op forwarded : PubMsg Oid Nat -> PubMsg .
- eq forwarded(m(I:MsgId, V:Value, A:JSON), subscription(J), N)
-  = m(I:MsgId, V:Value,
-      add(add(A:JSON, "CloudPubSubDeadLetterSourceSubscription", v("subscription-" + string(J, 10))),
+ eq forwarded(m(I, V, A), subscription(J), N)
+  = m(I, V,
+      add(add(A, "CloudPubSubDeadLetterSourceSubscription", v("subscription-" + string(J, 10))),
           "CloudPubSubDeadLetterSourceDeliveryCount", v(string(N, 10)))) .
 
+ *** Is it the current lease of its message?
+ op current : Delivery Backlog -> Bool .
+ eq current(d(PM, N), B [PM, leased(X), N] B') = true .
+ eq current(D, B) = false [owise] .
+
+ *** The lease of a message is over, or the message leaves the backlog: the
+ *** client can get one more, if its stream is still open
+ op giveBack : Phase Streams -> Streams .
+ eq giveBack(leased(X), SS stream(X, K, AD)) = SS stream(X, s K, AD) .
+ eq giveBack(PH, SS) = SS [owise] .
+
+ *** The stream of X is closed: its leases go on, without a credit
+ op withoutStream : Oid Backlog -> Backlog .
+ eq withoutStream(X, B [PM, leased(X), N] B') = withoutStream(X, B [PM, leased(noClient), N] B') .
+ eq withoutStream(X, B) = B [owise] .
+
  op anyCredit : Streams -> Bool .
- eq anyCredit(SS:Streams stream(X, s K, P:NzNat)) = true .
- eq anyCredit(SS:Streams) = false [owise] .
+ eq anyCredit(SS stream(X, s K, P)) = true .
+ eq anyCredit(SS) = false [owise] .
+
+ *** The next delivery: now, if there is a message available and a client that
+ *** accepts it
+ op nextDelivery : Streams Backlog -> Timer .
+ eq nextDelivery(SS, B) = [if anyCredit(SS) and anyAvailable(B) then 0 else inf fi ; 1 ; delivering] .
 
  *** Pub/Sub does not answer itself when it forwards a message
  op answer : Oid Oid Content -> MsgList .
  eq answer(google(N), TN, C) = to google(N) from TN : C .
  eq answer(X, TN, C) = nil [owise] .
-
- *** Messages that the network can lose
- var  LK : LossKinds .
- eq canBeLost(to S from X : ack(D), LK) = acks among LK .
- eq canBeLost(to S from X : extend(DS:Deliveries, P:NzNat), LK) = extensions among LK .
- eq canBeLost(to TN from google(N) : publish(PM), LK) = requests among LK .
- eq canBeLost(to X from TN : accepted(PM), LK) = responses among LK .
- eq canBeLost(M:Msg, LK) = false [owise] .
 
  *** The same content to several objects
  op toAll : OidList Oid Content -> MsgList .
@@ -668,28 +778,59 @@ endom
 *** coherent with the other rules
 omod TIMED-INTERNAL is
  inc TIMED-SYNTAX .
+
  vars S CL PR TN X G : Oid .
- var  OS : OidList .
- vars PM PM' : PubMsg .
- var  OB : Outbox .
- vars N K : Nat .
- vars P R AD ED : NzNat .
- vars B B' : Backlog .
- var  TI : TimeInf .
- var  TS : Timers .
- var  RU : Deliveries .
- var  D : Delivery .
- var  DS : Deliveries .
- var  CA : Calls .
- var  SS : Streams .
- var  DL : DeadLetter .
- vars C C' : Cond .
- var  RP : RetryPolicy .
- var  CH : Chain .
+ vars RU DS : Deliveries .
  var  ST : ProcessStatus .
+ vars P R AD ED : NzNat .
+ var  RP : RetryPolicy .
+ vars PM PM' : PubMsg .
+ var  DL : DeadLetter .
+ vars B B' : Backlog .
  var  SC : SubConfig .
  var  SP : SetupStep .
+ var  C'' : Content .
+ var  OS : OidList .
+ var  TI : TimeInf .
+ var  D : Delivery .
+ var  SS : Streams .
+ var  NS : Numbers .
+ var  OB : Outbox .
+ var  TS : Timers .
+ vars C C' : Cond .
  var  W : TimeSet .
+ var  CA : Calls .
+ var  CH : Chain .
+ vars N K : Nat .
+
+ op waits : PubMsg Timers -> Bool .
+ eq waits(PM, [TI ; P ; waitingFor(PM, R)]) = true .
+ eq waits(PM, TS) = false [owise] .
+
+ *** Is it the answer of the call in course? After its timeout, Google's client
+ *** ignores the answer of a call
+ op answersCall : PubMsg Calls Timers -> Bool .
+ ceq answersCall(PM', CA call(TN, PM, s N), TS [TI ; P ; oneCall(PM)]) = true if PM' = nth(PM, N) .
+ eq answersCall(PM', CA, TS) = false [owise] .
+
+ op withoutCall : PubMsg Calls -> Calls .
+ op withoutCall : PubMsg Timers -> Timers .
+ ceq withoutCall(PM', CA call(TN, PM, N)) = CA if PM = original(PM') .
+ eq withoutCall(PM', CA) = CA [owise] .
+ ceq withoutCall(PM', TS [TI ; P ; allCalls(PM)]) = withoutCall(PM', TS) if PM = original(PM') .
+ ceq withoutCall(PM', TS [TI ; P ; oneCall(PM)]) = withoutCall(PM', TS) if PM = original(PM') .
+ eq withoutCall(PM', TS) = TS [owise] .
+
+ op request : SetupStep Oid SubConfig Oid -> Msg .
+ eq request(newTopic, S, config(TN, C, RP), CL) = to TN from CL : createTopic .
+ eq request(SP, S, config(TN, C, RP), CL)
+  = to TN from CL : createSubscription(S, config(TN, C, RP), SP) [owise] .
+
+ op extendAll : Deliveries NzNat Backlog Timers -> Timers .
+ eq extendAll(d(PM, N) & DS, ED, B [PM, leased(X), N] B', TS [TI ; P ; delivery(PM)])
+  = extendAll(DS, ED, B [PM, leased(X), N] B', TS [ED ; ED ; delivery(PM)]) .
+ eq extendAll(nobody, ED, B, TS) = TS .
+ eq extendAll(D & DS, ED, B, TS) = extendAll(DS, ED, B, TS) [owise] .
 
  *** Publisher of Relé. If it does not block, it forgets about the message
  crl [publish] :
@@ -711,20 +852,17 @@ omod TIMED-INTERNAL is
  crl [nobody-waits-failure] :
      (to X from G : gaveUp(PM)) < X : Publisher | timers : TS > => < X : Publisher | >
   if not waits(PM, TS) .
- op waits : PubMsg Timers -> Bool .
- eq waits(PM, [TI ; P ; waitingFor(PM, R)]) = true .
- eq waits(PM, TS) = false [owise] .
 
  *** Publisher of Google: a call, and another one if there is no answer,
  *** until the total time is over
  rl [send] :
     (to G from X : send(TN, PM)) < G : PublisherClient | calls : CA, timers : TS >
- => < G : PublisherClient | calls : CA call(TN, PM, 0),
-                            timers : TS [totalTimeout ; totalTimeout ; allCalls(PM)] >
-    [to G from G : nextCall(PM, 0, 0)] .
+ => < G : PublisherClient | calls : CA call(TN, PM, 1),
+                            timers : TS [totalTimeout ; totalTimeout ; allCalls(PM)]
+                                        [callTimeout ; callTimeout ; oneCall(PM)] >
+    [to TN from G : publish(nth(PM, 0))] .
  rl [call] :
-    (to G from G : nextCall(PM, N, W))
-    < G : PublisherClient | calls : CA call(TN, PM, N), timers : TS >
+    < G : PublisherClient | calls : CA call(TN, PM, N), timers : TS [0 ; P ; nextCall(PM)] >
  => < G : PublisherClient | calls : CA call(TN, PM, s N),
                             timers : TS [callTimeout ; callTimeout ; oneCall(PM)] >
     [to TN from G : publish(nth(PM, N))] .
@@ -732,9 +870,8 @@ omod TIMED-INTERNAL is
  crl [call-timeout] :
      < G : PublisherClient | calls : CA call(TN, PM, s N),
                              timers : TS [TI ; P ; allCalls(PM)] [0 ; R ; oneCall(PM)] >
-  => < G : PublisherClient | timers : TS [TI ; P ; allCalls(PM)] >
-     [to G from G : nextCall(PM, s N, W)]
-  if W := before(TI, retryDelay(s N)) /\ W =/= noTime .
+  => < G : PublisherClient | timers : TS [TI ; P ; allCalls(PM)] [K ; 1 ; nextCall(PM)] >
+  if K, W := before(TI, retryDelay(s N)) .
  rl [total-timeout] :
     < G : PublisherClient | timers : TS [0 ; P ; allCalls(PM)] >
  => < G : PublisherClient | timers : TS [inf ; P ; allCalls(PM)] > .
@@ -742,32 +879,21 @@ omod TIMED-INTERNAL is
      (to G from TN : accepted(PM')) < G : PublisherClient | publisher : X, calls : CA, timers : TS >
   => < G : PublisherClient | calls : withoutCall(PM', CA), timers : withoutCall(PM', TS) >
      [to X from G : succeeded(original(PM'))]
-  if withoutCall(PM', CA) =/= CA .
+  if answersCall(PM', CA, TS) .
  crl [late-accepted] :
-     (to G from TN : accepted(PM')) < G : PublisherClient | calls : CA > => < G : PublisherClient | >
-  if withoutCall(PM', CA) == CA .
+     (to G from TN : accepted(PM')) < G : PublisherClient | calls : CA, timers : TS > => < G : PublisherClient | >
+  if not answersCall(PM', CA, TS) .
  crl [late-refused] :
-     (to G from TN : refused(PM')) < G : PublisherClient | calls : CA > => < G : PublisherClient | >
-  if withoutCall(PM', CA) == CA .
- op withoutCall : PubMsg Calls -> Calls .
- op withoutCall : PubMsg Timers -> Timers .
- ceq withoutCall(PM', CA call(TN, PM, N)) = CA if PM = original(PM') .
- eq withoutCall(PM', CA) = CA [owise] .
- ceq withoutCall(PM', TS [TI ; P ; allCalls(PM)]) = withoutCall(PM', TS) if PM = original(PM') .
- ceq withoutCall(PM', TS [TI ; P ; oneCall(PM)]) = withoutCall(PM', TS) if PM = original(PM') .
- eq withoutCall(PM', TS) = TS [owise] .
+     (to G from TN : refused(PM')) < G : PublisherClient | calls : CA, timers : TS > => < G : PublisherClient | >
+  if not answersCall(PM', CA, TS) .
 
  *** Start of a worker: update_or_create_subscription, one after another. What
  *** already exists is only expected the first time. If another worker has
  *** created it in the meantime, the exception ends the process
  *** What exists keeps its filter, only its retry policy is updated: [update]
  rl [setup] :
-    (to CL from PR : setup(SP)) < CL : Client | subscription : S, wanted : SC >
- => < CL : Client | > [request(SP, S, SC, CL)] .
- op request : SetupStep Oid SubConfig Oid -> Msg .
- eq request(newTopic, S, config(TN, C, RP), CL) = to TN from CL : createTopic .
- eq request(SP, S, config(TN, C, RP), CL)
-  = to TN from CL : createSubscription(S, config(TN, C, RP), SP) [owise] .
+    (to CL via K from PR : setup(SP)) < CL : Client | subscription : S, wanted : SC >
+ => < CL : Client | > [request(SP, S, SC, CL via K)] .
  *** To create a subscription, its topic has to exist
  rl [topic-found] :
     (to TN from CL : createSubscription(S, SC, SP)) < TN : Topic | exists : true >
@@ -794,71 +920,54 @@ omod TIMED-INTERNAL is
     (to S from CL : updateOrCreate(SC, secondTry)) < S : Subscription | exists : true >
  => < S : Subscription | > [to CL from S : alreadyExists] .
  rl [ready] :
-    (to CL from S : ready) < CL : Client | process : PR > => < CL : Client | > [to PR from CL : ready] .
+    (to CL via K from S : ready) < CL : Client | process : PR > => < CL : Client | > [to PR from CL via K : ready] .
  rl [no-topic-yet] :
-    (to CL from TN : noTopic) < CL : Client | process : PR >
- => < CL : Client | > [to PR from CL : next(newTopic)] .
+    (to CL via K from TN : noTopic) < CL : Client | process : PR >
+ => < CL : Client | > [to PR from CL via K : next(newTopic)] .
  rl [topic-created] :
-    (to CL from TN : topicCreated) < CL : Client | process : PR >
- => < CL : Client | > [to PR from CL : next(secondTry)] .
+    (to CL via K from TN : topicCreated) < CL : Client | process : PR >
+ => < CL : Client | > [to PR from CL via K : next(secondTry)] .
  rl [setup-raises] :
-    (to CL from X : alreadyExists) < CL : Client | process : PR >
- => < CL : Client | > [to PR from CL : setupFailed] .
- *** The process goes on only if it is still there
+    (to CL via K from X : alreadyExists) < CL : Client | process : PR >
+ => < CL : Client | > [to PR from CL via K : setupFailed] .
+ *** The process goes on with the answers of its own connection
  rl [next-step] :
-    (to PR from CL : next(SP)) < PR : Process | status : starting >
- => < PR : Process | > [to CL from PR : setup(SP)] .
- crl [late-next-step] :
-     (to PR from CL : next(SP)) < PR : Process | status : ST > => < PR : Process | >
-  if ST =/= starting .
+    (to PR from CL via K : next(SP)) < PR : Process | status : starting, connection : K >
+ => < PR : Process | > [to CL via K from PR : setup(SP)] .
  crl [next-setup] :
-     (to PR from CL : ready) < PR : Process | status : starting, waitingFor : CL X OS >
-  => < PR : Process | waitingFor : X OS > [to X from PR : setup(firstTry)]
+     (to PR from CL via K : ready)
+     < PR : Process | status : starting, connection : K, waitingFor : CL X OS >
+  => < PR : Process | waitingFor : X OS > [to X via K from PR : setup(firstTry)]
   if X =/= CL .
- crl [late-ready] :
-     (to PR from CL : ready) < PR : Process | status : ST > => < PR : Process | >
-  if ST =/= starting .
+ *** The answer to a process that has already ended is lost with its connection
+ rl [late-answer] :
+    (to PR from CL via K : C'') < PR : Process | closed : K ; NS > => < PR : Process | closed : NS > .
 
  *** Flow control
  rl [open-stream] :
-    (to S from CL : openStream(K, AD)) < S : Subscription | streams : SS >
- => < S : Subscription | streams : SS stream(CL, K, AD) > [to S from S : more] .
+    (to S from CL : openStream(K, AD))
+    < S : Subscription | streams : SS, backlog : B, timers : TS [TI ; 1 ; delivering] >
+ => < S : Subscription | streams : SS stream(CL, K, AD),
+                         timers : TS nextDelivery(SS stream(CL, K, AD), B) > .
  *** If its openStream comes in this same instant, closeStream waits for it
  rl [close-stream] :
-    (to S from CL : closeStream) < S : Subscription | streams : SS stream(CL, K, AD) >
- => < S : Subscription | streams : SS > .
- op withoutStream : Oid Streams -> Streams .
- eq withoutStream(CL, SS stream(CL, K, AD)) = SS .
- eq withoutStream(CL, SS) = SS [owise] .
- rl [credit] :
-    (to S from CL : credit) < S : Subscription | streams : SS stream(CL, K, AD) >
- => < S : Subscription | streams : SS stream(CL, s K, AD) > [to S from S : more] .
- crl [late-credit] :
-     (to S from CL : credit) < S : Subscription | streams : SS > => < S : Subscription | >
-  if withoutStream(CL, SS) == SS .
-
- *** The rule [deliver] is in TIMED-PUBSUB
- crl [nothing-to-deliver] :
-     (to S from S : more) < S : Subscription | backlog : B, streams : SS > => < S : Subscription | >
-  if not anyCredit(SS) or not anyAvailable(B) .
+    (to S from CL : closeStream)
+    < S : Subscription | streams : SS stream(CL, K, AD), backlog : B, timers : TS [TI ; 1 ; delivering] >
+ => < S : Subscription | streams : SS, backlog : withoutStream(CL, B),
+                         timers : TS nextDelivery(SS, B) > .
 
  *** An extension only affects the current leases of its deliveries. From now
  *** on, they last what the client asks for
  rl [extend] :
     (to S from CL : extend(DS, ED)) < S : Subscription | backlog : B, timers : TS >
  => < S : Subscription | timers : extendAll(DS, ED, B, TS) > .
- op extendAll : Deliveries NzNat Backlog Timers -> Timers .
- eq extendAll(d(PM, N) & DS, ED, B [PM, leased, N] B', TS [TI ; P ; delivery(PM)])
-  = extendAll(DS, ED, B [PM, leased, N] B', TS [ED ; ED ; delivery(PM)]) .
- eq extendAll(nobody, ED, B, TS) = TS .
- eq extendAll(D & DS, ED, B, TS) = extendAll(DS, ED, B, TS) [owise] .
 
  *** A NACK ends the lease at once. No extension of the same delivery can come
  *** later in this instant: extend has no delay, and nack has one (H4 in
  *** coherence_notes.md)
  rl [nack] :
     (to S from CL : nack(d(PM, N)))
-    < S : Subscription | backlog : B [PM, leased, N] B', timers : TS [TI ; P ; delivery(PM)] >
+    < S : Subscription | backlog : B [PM, leased(X), N] B', timers : TS [TI ; P ; delivery(PM)] >
  => < S : Subscription | timers : TS [0 ; P ; delivery(PM)] > .
 
  *** Acks and NACKs only affect the current lease of the
@@ -869,45 +978,136 @@ omod TIMED-INTERNAL is
  crl [late-nack] :
      (to S from CL : nack(D)) < S : Subscription | backlog : B > => < S : Subscription | >
   if not current(D, B) .
-
- *** Handler of a process that was killed in the meantime
- crl [done-late] :
-     (to CL from CL : done(D, U:Bool)) < CL : Client | running : RU > => < CL : Client | >
-  if not D isIn RU .
- crl [late-renew] :
-     (to CL from CL : renew(D, ED)) < CL : Client | leaser : DS > => < CL : Client | >
-  if D =/= DS .
 endom
 
 omod TIMED-PUBSUB is
  inc TIMED-SYNTAX .
 
- vars S CL PR X Y TN G : Oid .
- vars OS OS' : OidList .
- vars PM PM' : PubMsg .
- vars N K K' F J J' : Nat .
  vars P ML AD ED GP R : NzNat .
- var  RP : RetryPolicy .
- var  DL : DeadLetter .
- vars B B' : Backlog .
- vars TI RS : TimeInf .
- vars TS TS' : Timers .
+ vars S CL PR X Y TN G : Oid .
+ vars N K K' F J J' : Nat .
+ vars TI RS TI' : TimeInf .
  vars RU DS : Deliveries .
- var  Q : Queue .
- vars D D' : Delivery .
- vars L L' : Log .
- var  CM : ClientMode .
  var  ST : ProcessStatus .
- var  C : Cond .
+ vars OS OS' : OidList .
+ var  RP : RetryPolicy .
  vars U U' E E' : Bool .
+ vars PM PM' : PubMsg .
+ var  DL : DeadLetter .
+ vars TS TS' : Timers .
+ vars D D' : Delivery .
+ var  CM : ClientMode .
+ vars B B' : Backlog .
  var  SE : Settings .
- var  RE : Reply .
  var  RR : Results .
- var  PH : Phase .
  var  SS : Streams .
+ var  VS : TimeSet .
+ var  NS : Numbers .
+ var  OB : Outbox .
+ vars L L' : Log .
+ var  RE : Reply .
+ var  PH : Phase .
  var  CA : Calls .
  var  CH : Chain .
- var  OB : Outbox .
+ var  Q : Queue .
+ var  C : Cond .
+
+ op raisedIf : Bool PubMsg -> Log .
+ eq raisedIf(true, PM) = raisedToApp(PM) .
+ eq raisedIf(false, PM) = noLog .
+
+ *** Without the timers of a message
+ op without : PubMsg Timers -> Timers .
+ eq without(PM, TS [TI ; P ; delivery(PM)]) = without(PM, TS) .
+ eq without(PM, TS [TI ; P ; retained(PM)]) = without(PM, TS) .
+ eq without(PM, TS) = TS [owise] .
+
+ op workDelay : Delivery Settings Oid -> TimeSet .
+ eq workDelay(D, SE, CL) = if callsHandler(msgOf(D), SE) then handlerDelay(CL) else dispatchDelay fi .
+
+ op extendHeld : Deliveries NzNat Oid Oid -> MsgList .
+ eq extendHeld(nobody, ED, CL, S) = nil .
+ eq extendHeld(DS, ED, CL, S) = (to S from CL : extend(DS, ED)) [owise] .
+
+ *** Enough: more than twice those of the last time, or more than 100 new ones.
+ *** So, after the ACKs 1, 3, 7, 15...
+ op enough : Nat Nat -> Bool .
+ eq enough(J, J') = J > min(2 * J', J' + 100) .
+
+ op newExtension : Nat Nat NzNat NzNat -> NzNat .
+ eq newExtension(J, J', ED, AD) = if enough(J, J') then ED else AD fi .
+
+ op newCounted : Nat Nat -> Nat .
+ eq newCounted(J, J') = if enough(J, J') then J else J' fi .
+
+ *** The handler, or Relé, has finished with a message. After sending an ack
+ *** the client stops extending the lease at once; a NACK ends the lease. An
+ *** exception that escapes from Relé is seen the next time that the process
+ *** looks at its clients
+ op replyMsgs : ClientMode Reply Delivery Oid Oid -> MsgList .
+ eq replyMsgs(closed, RE, D, CL, S) = nil .
+ eq replyMsgs(CM, doAck, D, CL, S) = (to S from CL : ack(D)) [owise] .
+ eq replyMsgs(CM, doNack, D, CL, S) = (to S from CL : nack(D)) [owise] .
+ eq replyMsgs(CM, doHold, D, CL, S) = nil [owise] .
+
+ op tellIf : ClientMode Bool Bool Oid Oid -> MsgList .
+ eq tellIf(CM, U, E, CL, PR) = if CM =/= closed and E and not U then (to PR from CL : escaped) else nil fi .
+
+ op unhold : Reply Delivery Timers -> Timers .
+ ceq unhold(RE, D, TS [TI ; P ; held(D)]) = TS if RE =/= doHold .
+ eq unhold(RE, D, TS) = TS [owise] .
+
+ op heldBy : Timers -> Deliveries .
+ eq heldBy([TI ; P ; held(D)] TS) = D & heldBy(TS) .
+ eq heldBy(TS) = nobody [owise] .
+
+ *** For how long. If it is not held any more, more than the maximum
+ op heldFor : Delivery Timers -> Nat .
+ eq heldFor(D, TS [N ; P ; held(D)]) = sd(P, N) .
+ eq heldFor(D, TS) = maxExtension [owise] .
+
+ *** After an ack: whole seconds, rounded up
+ op learnt : Reply NzNat Nat -> NzNat .
+ eq learnt(doAck, ED, K) = max(ED, min(maxExtension, ((K + 999) quo 1000) * 1000)) .
+ eq learnt(RE, ED, K) = ED [owise] .
+
+ op ackOf : Reply -> Nat .
+ eq ackOf(doAck) = 1 .
+ eq ackOf(RE) = 0 [owise] .
+
+ op nacks : Queue Oid Oid -> MsgList .
+ eq nacks(noQueue, CL, S) = nil .
+ eq nacks(D ; Q, CL, S) = (to S from CL : nack(D)) ; nacks(Q, CL, S) .
+
+ op msgOf : Delivery -> PubMsg .
+ eq msgOf(d(PM, N)) = PM .
+
+ op onlyHandling : Timers -> Timers .
+ eq onlyHandling(TS [TI ; P ; handling(D)]) = onlyHandling(TS) [TI ; P ; handling(D)] .
+ eq onlyHandling(TS) = noTimer [owise] .
+
+ op endedIf : Bool Oid Oid -> MsgList .
+ eq endedIf(true, CL, PR) = (to PR from CL : ended) .
+ eq endedIf(false, CL, PR) = nil .
+
+ op without : OidList Oid -> OidList .
+ eq without(OS X OS', X) = OS OS' .
+ eq without(OS, X) = OS [owise] .
+
+ *** Start again, if anybody does it
+ op startIn : TimeInf NzNat NzNat -> Timers .
+ eq startIn(RS, R, GP) = if RS == 0 then [inf ; GP ; grace] else [R ; R ; restarting] fi .
+
+ op less : TimeInf -> TimeInf .
+ eq less(inf) = inf .
+ eq less(N) = sd(N, min(N, 1)) .
+
+ op nextLook : Timers Nat -> Timers .
+ eq nextLook([TI ; P ; grace], K) = [K ; 1 ; looking] .
+ eq nextLook([TI ; P ; looking], K) = [TI ; P ; looking] .
+
+ op firstOf : OidList OidList -> Oid .
+ eq firstOf(CL OS, OS') = if without(OS', CL) == OS' then firstOf(OS, OS') else CL fi .
 
  *******************
  *** Publishers  ***
@@ -933,9 +1133,6 @@ omod TIMED-PUBSUB is
     (to X from G : gaveUp(PM))
     < X : Publisher | log : L, timers : [TI ; R ; waitingFor(PM, P)] >
  => < X : Publisher | log : add(raisedToApp(PM), L), timers : [P ; P ; nextPub] > .
- op raisedIf : Bool PubMsg -> Log .
- eq raisedIf(true, PM) = raisedToApp(PM) .
- eq raisedIf(false, PM) = noLog .
 
  *** Google's client gives up when Pub/Sub refuses the message, or when a call
  *** gets no answer and the wait before the next one would end when the total
@@ -948,11 +1145,11 @@ omod TIMED-PUBSUB is
   if before(TI, retryDelay(s N)) =/= retryDelay(s N) .
  crl [refused] :
      (to G from TN : refused(PM'))
-     < G : PublisherClient | publisher : X, calls : CA call(TN, PM, N), log : L,
-                             timers : TS [TI ; P ; allCalls(PM)] [TI':TimeInf ; R ; oneCall(PM)] >
+     < G : PublisherClient | publisher : X, calls : CA call(TN, PM, s N), log : L,
+                             timers : TS [TI ; P ; allCalls(PM)] [TI' ; R ; oneCall(PM)] >
   => < G : PublisherClient | calls : CA, log : add(givenUp(PM), L), timers : TS >
      [to X from G : gaveUp(PM)]
-  if PM = original(PM') .
+  if PM' = nth(PM, N) .
 
  ****************
  *** Topics   ***
@@ -986,217 +1183,150 @@ omod TIMED-PUBSUB is
   if not holds(PM, C) .
  crl [arrives] :
      (to S from X : publish(PM))
-     < S : Subscription | backendFilter : C, backlog : B, retention : inf >
-  => < S : Subscription | backlog : B [PM, available, 0] >
-     [to S from S : more]
+     < S : Subscription | streams : SS, backendFilter : C, backlog : B, retention : inf,
+                          timers : TS [TI ; 1 ; delivering] >
+  => < S : Subscription | backlog : B [PM, available, 0],
+                          timers : TS nextDelivery(SS, B [PM, available, 0]) >
   if holds(PM, C) .
  crl [arrives-retained] :
      (to S from X : publish(PM))
-     < S : Subscription | backendFilter : C, backlog : B, retention : R, timers : TS >
-  => < S : Subscription | backlog : B [PM, available, 0], timers : TS [R ; R ; retained(PM)] >
-     [to S from S : more]
+     < S : Subscription | streams : SS, backendFilter : C, backlog : B, retention : R,
+                          timers : TS [TI ; 1 ; delivering] >
+  => < S : Subscription | backlog : B [PM, available, 0],
+                          timers : TS [R ; R ; retained(PM)] nextDelivery(SS, B [PM, available, 0]) >
   if holds(PM, C) .
  rl [not-retained] :
-    < S : Subscription | backlog : B [PM, PH, N] B', timers : TS [0 ; R ; retained(PM)] >
- => < S : Subscription | backlog : B B', timers : without(PM, TS) > .
- *** Without the timers of a message
- op without : PubMsg Timers -> Timers .
- eq without(PM, TS [TI ; P ; delivery(PM)]) = without(PM, TS) .
- eq without(PM, TS [TI ; P ; retained(PM)]) = without(PM, TS) .
- eq without(PM, TS) = TS [owise] .
+    < S : Subscription | streams : SS, backlog : B [PM, PH, N] B',
+                         timers : TS [0 ; R ; retained(PM)] [TI ; 1 ; delivering] >
+ => < S : Subscription | streams : giveBack(PH, SS), backlog : B B',
+                         timers : without(PM, TS) nextDelivery(giveBack(PH, SS), B B') > .
 
- *** The subscription delivers one message at a time, the oldest first. If
- *** several clients accept it, any of them can get it
- crl [deliver] :
-     (to S from S : more)
-     < S : Subscription | streams : SS stream(CL, s K, AD), backlog : B [PM, available, N] B',
-                          deadLetter : DL, timers : TS >
-  => < S : Subscription | streams : SS stream(CL, K, AD), backlog : B [PM, leased, nextAttempt(N, DL)] B',
-                          timers : TS [AD ; AD ; delivery(PM)] >
-     [(to CL from S : deliver(d(PM, nextAttempt(N, DL)))) ; (to S from S : more)]
-  if not anyAvailable(B) .
+ *** The subscription delivers one message at a time, any of those available.
+ *** If several clients accept it, any of them can get it
+ rl [deliver] :
+    < S : Subscription | streams : SS stream(CL, s K, AD), backlog : B [PM, available, N] B',
+                         deadLetter : DL, timers : TS [0 ; 1 ; delivering] >
+ => < S : Subscription | streams : SS stream(CL, K, AD), backlog : B [PM, leased(CL), nextAttempt(N, DL)] B',
+                         timers : TS [AD ; AD ; delivery(PM)] nextDelivery(SS stream(CL, K, AD), B B') >
+    [to CL from S : deliver(d(PM, nextAttempt(N, DL)))] .
 
  rl [ack] :
-    (to S from CL : ack(d(PM, N))) < S : Subscription | backlog : B [PM, leased, N] B', timers : TS >
- => < S : Subscription | backlog : B B', timers : without(PM, TS) > .
+    (to S from CL : ack(d(PM, N)))
+    < S : Subscription | streams : SS, backlog : B [PM, leased(X), N] B', timers : TS [TI ; 1 ; delivering] >
+ => < S : Subscription | streams : giveBack(leased(X), SS), backlog : B B',
+                         timers : without(PM, TS) nextDelivery(giveBack(leased(X), SS), B B') > .
 
  *** End of a lease, when its timer reaches 0: the last extension is over, or
- *** the ack deadline if there was none, or there was a NACK. The message can be delivered again, after the backoff if
+ *** the ack deadline if there was none, or there was a NACK. The client can get
+ *** one more message. This one can be delivered again, after the backoff if
  *** there is a retry policy, or it goes to the dead letter topic
  crl [backoff] :
-     < S : Subscription | backlog : B [PM, leased, N] B', retryPolicy : RP, deadLetter : DL,
-                          timers : TS [0 ; P ; delivery(PM)] >
-  => < S : Subscription | backlog : B [PM, waiting, N] B', timers : TS [R ; R ; delivery(PM)] >
-  if not mustForward(N, DL) /\ R := backoff(RP, N) .
+     < S : Subscription | streams : SS, backlog : B [PM, leased(X), N] B', retryPolicy : RP, deadLetter : DL,
+                          timers : TS [0 ; P ; delivery(PM)] [TI ; 1 ; delivering] >
+  => < S : Subscription | streams : giveBack(leased(X), SS), backlog : B [PM, waiting, N] B',
+                          timers : TS [R ; R ; delivery(PM)] nextDelivery(giveBack(leased(X), SS), B B') >
+  if not mustForward(N, DL) /\ R, VS := backoffs(RP) .
  crl [no-backoff] :
-     < S : Subscription | backlog : B [PM, leased, N] B', retryPolicy : RP, deadLetter : DL,
-                          timers : TS [0 ; P ; delivery(PM)] >
-  => < S : Subscription | backlog : B [PM, available, N] B', timers : TS >
-     [to S from S : more]
-  if not mustForward(N, DL) /\ backoff(RP, N) == 0 .
+     < S : Subscription | streams : SS, backlog : B [PM, leased(X), N] B', retryPolicy : noRetryPolicy,
+                          deadLetter : DL, timers : TS [0 ; P ; delivery(PM)] [TI ; 1 ; delivering] >
+  => < S : Subscription | streams : giveBack(leased(X), SS), backlog : B [PM, available, N] B',
+                          timers : TS nextDelivery(giveBack(leased(X), SS), B [PM, available, N] B') >
+  if not mustForward(N, DL) .
  crl [forward] :
-     < S : Subscription | backlog : B [PM, leased, N] B', deadLetter : DL, timers : TS [0 ; P ; delivery(PM)] >
-  => < S : Subscription | backlog : B B', timers : without(PM, TS) >
+     < S : Subscription | streams : SS, backlog : B [PM, leased(X), N] B', deadLetter : DL,
+                          timers : TS [0 ; P ; delivery(PM)] [TI ; 1 ; delivering] >
+  => < S : Subscription | streams : giveBack(leased(X), SS), backlog : B B',
+                          timers : without(PM, TS) nextDelivery(giveBack(leased(X), SS), B B') >
      [to topicOf(DL) from S : publish(forwarded(PM, S, N))]
   if canForward(N, DL) .
  rl [backoff-expired] :
-    < S : Subscription | backlog : B [PM, waiting, N] B', timers : TS [0 ; P ; delivery(PM)] >
- => < S : Subscription | backlog : B [PM, available, N] B', timers : TS >
-    [to S from S : more] .
+    < S : Subscription | streams : SS, backlog : B [PM, waiting, N] B',
+                         timers : TS [0 ; P ; delivery(PM)] [TI ; 1 ; delivering] >
+ => < S : Subscription | backlog : B [PM, available, N] B',
+                         timers : TS nextDelivery(SS, B [PM, available, N] B') > .
 
  ***************
  *** Client  ***
  ***************
 
- *** The client extends the lease as soon as a delivery comes, and from then on
- *** now and then. A delivery takes a thread for as long as its message done
- *** takes
- rl [run] :
-    (to CL from S : deliver(D))
-    < CL : Client | mode : streaming, free : s F, running : RU, maxLease : ML,
-                    extension : ED, leaser : DS, settings : SE, timers : TS >
- => < CL : Client | free : F, running : RU & D, leaser : leaserOf(DS, D),
-                    timers : TS [ML ; ML ; held(D)] >
-    [(to S from CL : extend(D, ED)) ; renewIf(DS, D, ED, CL) ; runs(D, SE, CL)] .
- op runs : Delivery Settings Oid -> Msg .
- eq runs(D, SE, CL) = to CL from CL : done(D, callsHandler(msgOf(D), SE)) .
+ *** The client extends the lease as soon as a delivery comes. The delivery
+ *** takes a thread until its timer handling is over
+ crl [run] :
+     (to CL from S : deliver(D))
+     < CL : Client | mode : streaming, free : s F, running : RU, maxLease : ML,
+                     extension : ED, settings : SE, timers : TS >
+  => < CL : Client | free : F, running : RU & D, timers : TS [ML ; ML ; held(D)] [R ; R ; handling(D)] >
+     [to S from CL : extend(D, ED)]
+  if R, VS := workDelay(D, SE, CL) .
  rl [enqueue] :
     (to CL from S : deliver(D))
     < CL : Client | mode : streaming, free : 0, queue : Q, maxLease : ML, extension : ED,
-                    leaser : DS, timers : TS >
- => < CL : Client | queue : Q ; D, leaser : leaserOf(DS, D), timers : TS [ML ; ML ; held(D)] >
-    [(to S from CL : extend(D, ED)) ; renewIf(DS, D, ED, CL)] .
+                      timers : TS >
+ => < CL : Client | queue : Q ; D, timers : TS [ML ; ML ; held(D)] >
+    [to S from CL : extend(D, ED)] .
  *** The process is ending because of an exception in another client, or
  *** because it has no connection: this one still gets messages and extends
  *** their leases, but it does not run them
  rl [hold-only] :
     (to CL from S : deliver(D))
-    < CL : Client | mode : finishing, maxLease : ML, extension : ED, leaser : DS, timers : TS >
- => < CL : Client | leaser : leaserOf(DS, D), timers : TS [ML ; ML ; held(D)] >
-    [(to S from CL : extend(D, ED)) ; renewIf(DS, D, ED, CL)] .
+    < CL : Client | mode : finishing, maxLease : ML, extension : ED, timers : TS >
+ => < CL : Client | timers : TS [ML ; ML ; held(D)] >
+    [to S from CL : extend(D, ED)] .
  rl [deliver-to-nobody] :
     (to CL from S : deliver(D)) < CL : Client | mode : closed > => < CL : Client | > .
 
- *** The first delivery starts it, if it had stopped
- op leaserOf : Deliveries Delivery -> Deliveries .
- eq leaserOf(nobody, D) = D .
- eq leaserOf(DS, D) = DS [owise] .
- op renewIf : Deliveries Delivery NzNat Oid -> MsgList .
- eq renewIf(nobody, D, ED, CL) = (to CL from CL : renew(D, ED)) .
- eq renewIf(DS, D, ED, CL) = nil [owise] .
-
  *** Now and then the client extends the leases of all that it holds, in one
- *** call. Before that it updates for how long, if it has enough new ACKs
+ *** call. Before that it updates for how long, if it has enough new ACKs. If a
+ *** delivery comes in this same instant, its two extensions, of [run] and of
+ *** [renew], can come in any order. The one of [run] comes last: that stands
+ *** for a renewal that did not include it yet, as its first call was in course
  crl [renew] :
-     (to CL from CL : renew(D, R))
-     < CL : Client | subscription : S, extension : AD, longest : ED, acks : J, counted : J', leaser : D,
-                     timers : TS >
-  => < CL : Client | extension : newExtension(J, J', ED, AD), counted : newCounted(J, J') >
-     [(to S from CL : extend(heldBy(TS), newExtension(J, J', ED, AD))) ;
-      (to CL from CL : renew(D, newExtension(J, J', ED, AD)))]
-  if heldBy(TS) =/= nobody .
- *** It holds nothing: until the next delivery
- crl [renew-nothing] :
-     (to CL from CL : renew(D, R))
-     < CL : Client | extension : AD, longest : ED, acks : J, counted : J', leaser : D, timers : TS >
-  => < CL : Client | extension : newExtension(J, J', ED, AD), counted : newCounted(J, J'), leaser : nobody >
-  if heldBy(TS) == nobody .
- *** Enough: more than twice those of the last time, or more than 100 new ones.
- *** So, after the ACKs 1, 3, 7, 15...
- op enough : Nat Nat -> Bool .
- eq enough(J, J') = J > min(2 * J', J' + 100) .
- op newExtension : Nat Nat NzNat NzNat -> NzNat .
- eq newExtension(J, J', ED, AD) = if enough(J, J') then ED else AD fi .
- op newCounted : Nat Nat -> Nat .
- eq newCounted(J, J') = if enough(J, J') then J else J' fi .
+     < CL : Client | subscription : S, extension : AD, longest : ED, acks : J, counted : J',
+                     timers : TS [0 ; P ; renewing] >
+  => < CL : Client | extension : ML, counted : newCounted(J, J'), timers : TS [R ; R ; renewing] >
+     [extendHeld(heldBy(TS), ML, CL, S)]
+  if ML := newExtension(J, J', ED, AD) /\ R, VS := renewDelay(ML) .
 
  *** max_lease_duration is over: the client drops the message, and does not
  *** extend its lease any more
  rl [hold-expired] :
-    < CL : Client | subscription : S, mode : CM, timers : TS [0 ; P ; held(D)] >
- => < CL : Client | timers : TS > [creditIf(CM, true, CL, S)] .
-
- *** The handler, or Relé, has finished with a message. After sending an ack
- *** the client stops extending the lease at once; a NACK ends the lease. An
- *** exception that escapes from Relé reaches it the next time that it checks
- *** its clients
- op replyMsgs : ClientMode Reply Delivery Oid Oid -> MsgList .
- eq replyMsgs(closed, RE, D, CL, S) = nil .
- eq replyMsgs(CM, doAck, D, CL, S) = (to S from CL : ack(D)) [owise] .
- eq replyMsgs(CM, doNack, D, CL, S) = (to S from CL : nack(D)) [owise] .
- eq replyMsgs(CM, doHold, D, CL, S) = nil [owise] .
- op tellIf : ClientMode Bool Bool Oid Oid -> MsgList .
- eq tellIf(CM, U, E, CL, PR) = if CM =/= closed and E and not U then (to PR from CL : escaped) else nil fi .
-
- *** Room for one more message, if this one was still held
- op creditIf : ClientMode Bool Oid Oid -> MsgList .
- eq creditIf(closed, U, CL, S) = nil .
- eq creditIf(CM, U, CL, S) = if U then (to S from CL : credit) else nil fi [owise] .
- op holding : Delivery Timers -> Bool .
- eq holding(D, TS [TI ; P ; held(D)]) = true .
- eq holding(D, TS) = false [owise] .
- op unhold : Reply Delivery Timers -> Timers .
- ceq unhold(RE, D, TS [TI ; P ; held(D)]) = TS if RE =/= doHold .
- eq unhold(RE, D, TS) = TS [owise] .
- op heldBy : Timers -> Deliveries .
- eq heldBy(noTimer) = nobody .
- eq heldBy([TI ; P ; held(D)] TS) = D & heldBy(TS) .
- *** For how long. If it is not held any more, more than the maximum
- op heldFor : Delivery Timers -> Nat .
- eq heldFor(D, TS [N ; P ; held(D)]) = sd(P, N) .
- eq heldFor(D, TS) = maxExtension [owise] .
- *** After an ack: whole seconds, rounded up
- op learnt : Reply NzNat Nat -> NzNat .
- eq learnt(doAck, ED, K) = max(ED, min(maxExtension, ((K + 999) quo 1000) * 1000)) .
- eq learnt(RE, ED, K) = ED [owise] .
- op ackOf : Reply -> Nat .
- eq ackOf(doAck) = 1 .
- eq ackOf(RE) = 0 [owise] .
-
- op nacks : Queue Oid Oid -> MsgList .
- eq nacks(noQueue, CL, S) = nil .
- eq nacks(D ; Q, CL, S) = (to S from CL : nack(D)) ; nacks(Q, CL, S) .
+    < CL : Client | timers : TS [0 ; P ; held(D)] > => < CL : Client | timers : TS > .
 
  *** A thread that becomes free takes the next message of the queue
  crl [done-next] :
-     (to CL from CL : done(D, U))
      < CL : Client | subscription : S, process : PR, settings : SE, errors : K, raised : U', mode : CM,
-                     longest : ED, acks : J, running : RU & D, queue : D' ; Q, log : L, timers : TS >
+                     longest : ED, acks : J, running : RU & D, queue : D' ; Q, log : L,
+                     timers : TS [0 ; P ; handling(D)] >
   => < CL : Client | errors : K', raised : U' or E, longest : learnt(RE, ED, heldFor(D, TS)), acks : J + ackOf(RE),
-                     running : RU & D', queue : Q, log : addAll(L', L), timers : unhold(RE, D, TS) >
-     [replyMsgs(CM, RE, D, CL, S) ; tellIf(CM, U', E, CL, PR) ;
-      creditIf(CM, holding(D, TS) and RE =/= doHold, CL, S) ; runs(D', SE, CL)]
-  if result(L', RE, E, K') || RR := results(msgOf(D), SE, K) .
+                     running : RU & D', queue : Q, log : addAll(L', L),
+                     timers : unhold(RE, D, TS) [R ; R ; handling(D')] >
+     [replyMsgs(CM, RE, D, CL, S) ; tellIf(CM, U', E, CL, PR)]
+  if result(L', RE, E, K') || RR := results(msgOf(D), SE, K) /\ R, VS := workDelay(D', SE, CL) .
  crl [done] :
-     (to CL from CL : done(D, U))
      < CL : Client | subscription : S, process : PR, settings : SE, errors : K, raised : U', mode : CM,
-                     longest : ED, acks : J, free : F, running : RU & D, queue : noQueue, log : L, timers : TS >
+                     longest : ED, acks : J, free : F, running : RU & D, queue : noQueue, log : L,
+                     timers : TS [0 ; P ; handling(D)] >
   => < CL : Client | errors : K', raised : U' or E, longest : learnt(RE, ED, heldFor(D, TS)), acks : J + ackOf(RE),
                      free : s F, running : RU, log : addAll(L', L), timers : unhold(RE, D, TS) >
-     [replyMsgs(CM, RE, D, CL, S) ; tellIf(CM, U', E, CL, PR) ;
-      creditIf(CM, holding(D, TS) and RE =/= doHold, CL, S)]
+     [replyMsgs(CM, RE, D, CL, S) ; tellIf(CM, U', E, CL, PR)]
   if (CM == streaming or RU =/= nobody)
      /\ result(L', RE, E, K') || RR := results(msgOf(D), SE, K) .
  *** The last one of a client that does not run more messages
  crl [done-last] :
-     (to CL from CL : done(D, U))
      < CL : Client | subscription : S, process : PR, settings : SE, errors : K, raised : U', mode : CM,
-                     longest : ED, acks : J, free : F, running : D, queue : noQueue, log : L, timers : TS >
+                     longest : ED, acks : J, free : F, running : D, queue : noQueue, log : L,
+                     timers : TS [0 ; P ; handling(D)] >
   => < CL : Client | errors : K', raised : U' or E, longest : learnt(RE, ED, heldFor(D, TS)), acks : J + ackOf(RE),
                      free : s F, running : nobody, log : addAll(L', L), timers : unhold(RE, D, TS) >
-     [replyMsgs(CM, RE, D, CL, S) ; tellIf(CM, U', E, CL, PR) ;
-      creditIf(CM, holding(D, TS) and RE =/= doHold, CL, S) ; (to PR from CL : ended)]
+     [replyMsgs(CM, RE, D, CL, S) ; tellIf(CM, U', E, CL, PR) ; (to PR from CL : ended)]
   if CM =/= streaming /\ result(L', RE, E, K') || RR := results(msgOf(D), SE, K) .
-
- op msgOf : Delivery -> PubMsg .
- eq msgOf(d(PM, N)) = PM .
 
  *** Close: NACK of the queue. Python waits for the running handlers, but
  *** their acks are not sent
  rl [close] :
     (to CL from PR : close)
-    < CL : Client | mode : streaming, subscription : S, running : RU, queue : Q >
- => < CL : Client | mode : closed, queue : noQueue, leaser : nobody, timers : noTimer >
+    < CL : Client | mode : streaming, subscription : S, running : RU, queue : Q, timers : TS >
+ => < CL : Client | mode : closed, queue : noQueue, timers : onlyHandling(TS) >
     [nacks(Q, CL, S) ; (to S from CL : closeStream) ; endedIf(RU == nobody, CL, PR)] .
  *** Finish: what it has is run, and acked. The connection stays open until
  *** the process ends
@@ -1214,81 +1344,90 @@ omod TIMED-PUBSUB is
     (to CL from PR : kill)
     < CL : Client | mode : CM, subscription : S, free : F, running : RU, log : L >
  => < CL : Client | mode : closed, free : F + size(RU), running : nobody, queue : noQueue,
-                    leaser : nobody, log : interrupt(RU, L), timers : noTimer >
+                    log : interrupt(RU, L), timers : noTimer >
     [if CM == closed then nil else (to S from CL : closeStream) fi] .
- rl [open] :
-    (to CL from PR : open) < CL : Client | subscription : S, maxMessages : K >
- => < CL : Client | mode : streaming, raised : false, extension : minExtension,
-                    longest : minExtension, acks : 0, counted : 0 >
-    [(to S from CL : openStream(K, streamDeadline)) ; (to PR from CL : opened)] .
-
- op endedIf : Bool Oid Oid -> MsgList .
- eq endedIf(true, CL, PR) = (to PR from CL : ended) .
- eq endedIf(false, CL, PR) = nil .
+ crl [open] :
+     (to CL from PR : open) < CL : Client | subscription : S, maxMessages : K >
+  => < CL : Client | mode : streaming, raised : false, extension : minExtension,
+                     longest : minExtension, acks : 0, counted : 0, timers : [R ; R ; renewing] >
+     [(to S from CL : openStream(K, streamDeadline)) ; (to PR from CL : opened)]
+  if R, VS := renewDelay(minExtension) .
 
  ****************
  *** Process  ***
  ****************
 
- op without : OidList Oid -> OidList .
- eq without(OS X OS', X) = OS OS' .
- eq without(OS, X) = OS [owise] .
-
- *** Start again, if anybody does it
- op startIf : TimeInf Oid -> MsgList .
- eq startIf(RS, PR) = if RS == 0 then nil else (to PR from PR : started) fi .
- op less : TimeInf -> TimeInf .
- eq less(inf) = inf .
- eq less(N) = sd(N, min(N, 1)) .
-
  *** An exception ends the process: the client where it happened is closed
  *** and the others finish what they have, with no time limit. They stay
  *** connected until the process ends
+ *** Relé looks at its clients now and then, in order. If it ends before that,
+ *** nobody sees the exception
+ crl [escaped] :
+     (to PR from CL : escaped) < PR : Process | status : up, failed : OS, timers : TS >
+  => < PR : Process | failed : OS CL, timers : nextLook(TS, K) >
+  if K, VS := checkDelay .
  rl [crash] :
-    (to PR from CL : escaped) < PR : Process | clients : OS, status : up >
- => < PR : Process | status : draining, waitingFor : OS >
-    [(to CL from PR : close) ; toAll(without(OS, CL), PR, finish)] .
+    < PR : Process | clients : OS, status : up, failed : OS', gracePeriod : GP, timers : [0 ; P ; looking] >
+ => < PR : Process | status : draining, waitingFor : OS, failed : noOids, timers : [inf ; GP ; grace] >
+    [(to firstOf(OS, OS') from PR : close) ; toAll(without(OS, firstOf(OS, OS')), PR, finish)] .
  rl [no-connection] :
-    (to PR from X : offline) < PR : Process | clients : OS, status : up >
- => < PR : Process | status : draining, waitingFor : OS > [toAll(OS, PR, finish)] .
+    (to PR from X : offline) < PR : Process | clients : OS, status : up, gracePeriod : GP, timers : TS >
+ => < PR : Process | status : draining, waitingFor : OS, failed : noOids, timers : [inf ; GP ; grace] >
+    [toAll(OS, PR, finish)] .
  rl [stop] :
-    (to PR from X : sigterm)
-    < PR : Process | clients : OS, status : up, gracePeriod : GP, timers : [TI ; P ; grace] >
- => < PR : Process | status : draining, waitingFor : OS, timers : [GP ; P ; grace] >
+    (to PR from X : sigterm) < PR : Process | clients : OS, status : up, gracePeriod : GP, timers : TS >
+ => < PR : Process | status : draining, waitingFor : OS, failed : noOids, timers : [GP ; GP ; grace] >
     [toAll(OS, PR, close)] .
  *** The same, but only some of its clients are open
  rl [no-connection-opening] :
-    (to PR from X : offline)
-    < PR : Process | clients : CL OS OS', status : checking, waitingFor : OS' >
- => < PR : Process | status : draining, waitingFor : CL OS > [toAll(CL OS, PR, finish)] .
+    (to PR from Y : offline)
+    < PR : Process | clients : CL OS X OS', status : checking, waitingFor : X OS', gracePeriod : GP, timers : TS >
+ => < PR : Process | status : draining, waitingFor : CL OS, timers : [inf ; GP ; grace] >
+    [toAll(CL OS, PR, finish)] .
  rl [stop-opening] :
-    (to PR from X : sigterm)
-    < PR : Process | clients : CL OS OS', status : checking, waitingFor : OS', gracePeriod : GP,
-                     timers : [TI ; P ; grace] >
- => < PR : Process | status : draining, waitingFor : CL OS, timers : [GP ; P ; grace] >
+    (to PR from Y : sigterm)
+    < PR : Process | clients : CL OS X OS', status : checking, waitingFor : X OS', gracePeriod : GP,
+                     timers : TS >
+ => < PR : Process | status : draining, waitingFor : CL OS, timers : [GP ; GP ; grace] >
     [toAll(CL OS, PR, close)] .
  *** There are no clients yet
- rl [no-connection-starting] :
-    (to PR from X : offline)
-    < PR : Process | clients : OS, status : checking, waitingFor : OS, restarts : RS >
- => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS) > [startIf(RS, PR)] .
- rl [setup-failed] :
-    (to PR from X : setupFailed) < PR : Process | status : starting, restarts : RS >
- => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS) > [startIf(RS, PR)] .
+ crl [no-connection-starting] :
+     (to PR from X : offline)
+     < PR : Process | clients : OS, status : checking, waitingFor : OS, gracePeriod : GP, restarts : RS,
+                      timers : TS >
+  => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS),
+                      timers : startIn(RS, R, GP) >
+  if R, VS := restartDelay .
+ crl [setup-failed] :
+     (to PR from system : setupFailed)
+     < PR : Process | status : starting, gracePeriod : GP, restarts : RS, connection : K, closed : NS,
+                      timers : TS >
+  => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS), closed : K ; NS,
+                      timers : startIn(RS, R, GP) >
+  if R, VS := restartDelay .
+ crl [setup-conflict] :
+     (to PR from CL via K : setupFailed)
+     < PR : Process | status : starting, gracePeriod : GP, restarts : RS, connection : K, timers : TS >
+  => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS),
+                      timers : startIn(RS, R, GP) >
+  if R, VS := restartDelay .
  crl [stop-starting] :
      (to PR from X : sigterm)
-     < PR : Process | clients : OS, status : ST, waitingFor : OS', restarts : RS >
-  => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS) > [startIf(RS, PR)]
-  if ST == starting or (ST == checking and OS == OS') .
+     < PR : Process | clients : OS, status : ST, waitingFor : OS', gracePeriod : GP, restarts : RS,
+                      connection : K, closed : NS, timers : TS >
+  => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS),
+                      closed : closedIf(ST == starting, K) ; NS, timers : startIn(RS, R, GP) >
+  if ST == starting or (ST == checking and OS == OS') /\ R, VS := restartDelay .
 
  *** A signal to stop while it is already ending: Python does not wait for the
  *** running handlers any more, and the process ends at once
- rl [stop-draining] :
-    (to PR from X : sigterm)
-    < PR : Process | clients : OS, status : draining, restarts : RS, timers : [TI ; P ; grace] >
- => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS),
-                     timers : [inf ; P ; grace] >
-    [toAll(OS, PR, kill) ; startIf(RS, PR)] .
+ crl [stop-draining] :
+     (to PR from X : sigterm)
+     < PR : Process | clients : OS, status : draining, gracePeriod : GP, restarts : RS, timers : [TI ; P ; grace] >
+  => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS),
+                      timers : startIn(RS, R, GP) >
+     [toAll(OS, PR, kill)]
+  if R, VS := restartDelay .
 
  crl [client-ended] :
      (to PR from CL : ended) < PR : Process | status : draining, waitingFor : OS >
@@ -1296,49 +1435,53 @@ omod TIMED-PUBSUB is
   if without(OS, CL) =/= noOids .
  crl [exit] :
      (to PR from CL : ended)
-     < PR : Process | clients : OS', status : draining, waitingFor : OS, restarts : RS,
+     < PR : Process | clients : OS', status : draining, waitingFor : OS, gracePeriod : GP, restarts : RS,
                       timers : [TI ; P ; grace] >
   => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS),
-                      timers : [inf ; P ; grace] >
-     [toAll(OS', PR, kill) ; startIf(RS, PR)]
-  if without(OS, CL) == noOids .
- rl [grace-expired] :
-    < PR : Process | clients : OS, restarts : RS, timers : [0 ; P ; grace] >
- => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS),
-                     timers : [inf ; P ; grace] >
-    [toAll(OS, PR, kill) ; startIf(RS, PR)] .
+                      timers : startIn(RS, R, GP) >
+     [toAll(OS', PR, kill)]
+  if without(OS, CL) == noOids /\ R, VS := restartDelay .
+ crl [grace-expired] :
+     < PR : Process | clients : OS, gracePeriod : GP, restarts : RS, timers : [0 ; P ; grace] >
+  => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS),
+                      timers : startIn(RS, R, GP) >
+     [toAll(OS, PR, kill)]
+  if R, VS := restartDelay .
  crl [killed] :
      (to PR from X : sigkill)
-     < PR : Process | clients : OS, status : ST, restarts : RS, timers : [TI ; P ; grace] >
+     < PR : Process | clients : OS, status : ST, gracePeriod : GP, restarts : RS,
+                      connection : K, closed : NS, timers : TS >
   => < PR : Process | status : down, waitingFor : noOids, restarts : less(RS),
-                      timers : [inf ; P ; grace] >
-     [toAll(OS, PR, kill) ; startIf(RS, PR)]
-  if ST =/= down /\ ST =/= opening .
+                      closed : closedIf(ST == starting, K) ; NS, timers : startIn(RS, R, GP) >
+     [toAll(OS, PR, kill)]
+  if ST =/= down /\ ST =/= opening /\ R, VS := restartDelay .
  *** It creates its subscriptions, and then it opens the streams, one by one.
  *** Before each one it checks its connection
  rl [restart] :
-    (to PR from PR : started) < PR : Process | clients : CL OS >
- => < PR : Process | status : starting, waitingFor : CL OS, failed : noOids >
-    [to CL from PR : setup(firstTry)] .
- rl [consume] :
-    (to PR from CL : ready) < PR : Process | clients : OS, status : starting, waitingFor : CL >
- => < PR : Process | status : checking, waitingFor : OS > [to PR from PR : connected] .
+    < PR : Process | clients : CL OS, gracePeriod : GP, closed : NS, timers : [0 ; P ; restarting] >
+ => < PR : Process | status : starting, waitingFor : CL OS, failed : noOids,
+                     connection : firstFree(0, NS), timers : [inf ; GP ; grace] >
+    [to CL via firstFree(0, NS) from PR : setup(firstTry)] .
+ crl [consume] :
+     (to PR from CL via K : ready)
+     < PR : Process | clients : OS, status : starting, connection : K, waitingFor : CL, timers : TS >
+  => < PR : Process | status : checking, waitingFor : OS, timers : [R ; R ; checkingNet] >
+  if R, VS := connectDelay .
  rl [connected] :
-    (to PR from PR : connected) < PR : Process | status : checking, waitingFor : CL OS >
- => < PR : Process | status : opening > [to CL from PR : open] .
+    < PR : Process | status : checking, waitingFor : CL OS, gracePeriod : GP, timers : [0 ; P ; checkingNet] >
+ => < PR : Process | status : opening, timers : [inf ; GP ; grace] > [to CL from PR : open] .
  *** A signal that comes while a client opens, in this same instant, waits, so
  *** that nobody is told to close before opening
- rl [client-opened] :
-    (to PR from CL : opened) < PR : Process | status : opening, waitingFor : CL X OS >
- => < PR : Process | status : checking, waitingFor : X OS > [to PR from PR : connected] .
- *** It is up when all its clients are open. Then it looks at the exceptions
- *** that have escaped in the meantime
+ crl [client-opened] :
+     (to PR from CL : opened) < PR : Process | status : opening, waitingFor : CL X OS, timers : TS >
+  => < PR : Process | status : checking, waitingFor : X OS, timers : [R ; R ; checkingNet] >
+  if R, VS := connectDelay .
+ *** It is up when all its clients are open. Then it looks at them for the first
+ *** time, at once
  rl [all-opened] :
-    (to PR from CL : opened) < PR : Process | status : opening, waitingFor : CL, failed : OS >
- => < PR : Process | status : up, waitingFor : noOids, failed : noOids > [reports(OS, PR)] .
- op reports : OidList Oid -> MsgList .
- eq reports(noOids, PR) = nil .
- eq reports(CL OS, PR) = (to PR from CL : escaped) ; reports(OS, PR) .
+    (to PR from CL : opened) < PR : Process | status : opening, waitingFor : CL, failed : OS, timers : TS >
+ => < PR : Process | status : up, waitingFor : noOids,
+                     timers : if OS == noOids then TS else nextLook(TS, 0) fi > .
  crl [escaped-early] :
      (to PR from CL : escaped) < PR : Process | status : ST, failed : OS >
   => < PR : Process | failed : OS CL >
@@ -1352,11 +1495,8 @@ omod TIMED-PUBSUB is
      (to PR from X : offline) < PR : Process | status : ST > => < PR : Process | >
   if ST =/= up /\ ST =/= checking /\ ST =/= opening .
  crl [late-setup-failed] :
-     (to PR from X : setupFailed) < PR : Process | status : ST > => < PR : Process | >
+     (to PR from system : setupFailed) < PR : Process | status : ST > => < PR : Process | >
   if ST =/= starting .
- crl [late-connected] :
-     (to PR from PR : connected) < PR : Process | status : ST > => < PR : Process | >
-  if ST =/= checking .
  rl [late-sigterm] :
     (to PR from X : sigterm) < PR : Process | status : down > => < PR : Process | > .
  crl [late-ended] :

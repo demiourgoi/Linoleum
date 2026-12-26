@@ -30,6 +30,13 @@ omod TRACE-CLASS-DECLS is
  pr (LIST * (op __ to _`,_)){EventObject} * (sort List{EventObject} to EventObjectList) .
  pr LIST{KeyValue} * (sort List{KeyValue} to KeyValueList) .
 
+ vars EventName AttKey AttKey' AttValue : String .
+ var  Events : EventObjectList .
+ var  Event : EventObject .
+ var  Atts : KeyValueList .
+ var  Obj : Object .
+ var  O : Oid .
+
  class Event | timeUnixNano : Nat, name : String, attributes : KeyValueList .
 
  class Span | traceId : String, spanId : String, parentSpanId : String, name : String,
@@ -41,20 +48,15 @@ omod TRACE-CLASS-DECLS is
  msg spanStart : Oid Object -> Msg .
  msg spanEnd : Oid Object -> Msg .
 
- var Events : EventObjectList .
- var Event : EventObject .
- vars EventName AttKey AttKey' AttValue : String .
- var Atts : KeyValueList .
-
  op isRootSpan : Object -> Bool .
- eq isRootSpan(< O:Oid : Span | parentSpanId : "" >) = true .
- eq isRootSpan(Obj:Object) = false [owise] .
+ eq isRootSpan(< O : Span | parentSpanId : "" >) = true .
+ eq isRootSpan(Obj) = false [owise] .
 
  op name : EventObject -> String .
- eq name(< O:Oid : Event | name : EventName >) = EventName .
+ eq name(< O : Event | name : EventName >) = EventName .
 
  op events : SpanObject -> EventObjectList .
- eq events(< O:Oid : Span | events : Events >) = Events .
+ eq events(< O : Span | events : Events >) = Events .
 
  --- Lookup failure marked by reducing to term without a sort, 
  --- similar to Maybe / Option. 
@@ -74,7 +76,7 @@ omod TRACE-CLASS-DECLS is
  --- Lookup failure marked by reducing to term without a sort
  --- See more in `lookupEventByName`
  op eventForName : String Object ~> EventObject .
- ceq eventForName(EventName, < O:Oid : Span | events : Events >) = Event
+ ceq eventForName(EventName, < O : Span | events : Events >) = Event
   if Event := lookupEventByName(EventName, Events) .
 
  --- Returns the value of the first attribute in the KeyValueList
@@ -88,19 +90,22 @@ omod TRACE-CLASS-DECLS is
   lookupAttribute(AttKey, Atts) [owise] .
 
  op attributeForKey : String Object ~> String .
- ceq attributeForKey(AttKey, < O:Oid : Event | attributes : Atts >) = AttValue
+ ceq attributeForKey(AttKey, < O : Event | attributes : Atts >) = AttValue
   if AttValue := lookupAttribute(AttKey, Atts) .
- ceq attributeForKey(AttKey, < O:Oid : Span | attributes : Atts >) = AttValue
+ ceq attributeForKey(AttKey, < O : Span | attributes : Atts >) = AttValue
   if AttValue := lookupAttribute(AttKey, Atts) .
 endom
 
 omod TRACE-CLASS-OBJECTS is
   inc TRACE-CLASS-DECLS .
 
+  var  AtS : AttributeSet .
+  var  O : Oid .
+
 ***  op <_:_|_> : Oid Event AttributeSet -> EventObject [ditto ctor] .
 ***  op <_:_|_> : Oid Span AttributeSet -> SpanObject [ditto ctor] .
-  mb < O:Oid : Event | AtS:AttributeSet > : EventObject .
-  mb < O:Oid : Span | AtS:AttributeSet > : SpanObject .
+  mb < O : Event | AtS > : EventObject .
+  mb < O : Span | AtS > : SpanObject .
 endom
 
 eof

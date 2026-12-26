@@ -1,0 +1,764 @@
+load ../pubsub_timed/coincidences.maude
+
+*** Checks that the timed model must pass before a change is accepted. All of
+*** them take the name of a module with everything as rules, such as RULES-MIN:
+***
+***  1. notTriggered(M): each rule is triggered by one message that arrives to
+***     an object or by one timer of the object that expires. It reads the left
+***     sides of the rules, so it covers every run.
+***  2. unused(M, S, B), usedIn(M, S, B): each rule can be applied in some
+***     scenario of S.
+***  3. violations(M, S, B): no state of the scenarios of S breaks an invariant,
+***     and time never stops because of a message that nobody takes.
+***
+*** S is a list of names of constants of SCENARIOS. B is the depth of the
+*** search, a number or unbounded. With unbounded, the exploration is complete.
+*** run_model_checks.maude runs them all.
+
+*****************
+*** Scenarios ***
+*****************
+
+*** Each one with a name, so that they can be given from the metalevel. Most
+*** of them are those of pubsub_timed_test.maude and coincidences.maude; the
+*** others are small ones for the rules of something that comes late. With the
+*** shortest delays all their states can be explored in seconds
+omod SCENARIOS is
+ inc COINCIDENCES .
+
+ var  CF : Configuration .
+ var  RS : TimeInf .
+ var  OB : Outbox .
+
+ ops deadLetter5 deadLetter5to7 deadLetter3to7 twoUp twoKilled retention lostAcks lostExtension
+     lostCalls allCallsLost lostCall noTopicFree noTopicBlocking oneCredit newSubscription
+     oldSubscription poisonOne poisonOthers crashThenStop hookPre hookPrePublish hookPostPublish hookPostProcess
+     killedTwice stopWithQueue ackAtExpiry nackAtExpiry backoffAtExpiry forwardAtExpiry
+     sameTopic setupFails : -> System .
+ eq deadLetter5 = deadLetters(5, 5, noRetryPolicy) .
+ eq deadLetter5to7 = deadLetters(5, 7, retryPolicy(10000, 600000)) .
+ eq deadLetter3to7 = deadLetters(3, 7, noRetryPolicy) .
+ eq twoUp = twoWorkers(0, 0, nil) .
+ eq twoKilled = twoWorkers(0, 0, to process(0) from system : sigkill) .
+ eq retention = onlyRetention(100000, retryPolicy(10000, 600000)) .
+ eq lostAcks = slowTwice(1, acks) .
+ eq lostExtension = slow(1, extensions, 0, nil) .
+ eq lostCalls = onePub(false, 2, requests responses) .
+ eq allCallsLost = onePub(true, 20, requests) .
+ eq lostCall = onePub(true, 1, requests) .
+ eq noTopicFree = noTopic(false) .
+ eq noTopicBlocking = noTopic(true) .
+ eq oneCredit = limited(1, 0) .
+ eq newSubscription = firstStart(false) .
+ eq oldSubscription = firstStart(true) .
+ eq poisonOne = poisonSame(0) .
+ eq poisonOthers = poisonOther(0) .
+ eq crashThenStop = crashStopped(1) .
+ eq hookPre = middlewares(onlyB, raisesIn(preProcess, noFilter), noMiddleware, 1) .
+ eq hookPrePublish = middlewares(smallPubs, noMiddleware, hookRaises(prePublish), 0) .
+ eq hookPostPublish = middlewares(smallPubs, noMiddleware, hookRaises(postPublishSuccess), 0) .
+ eq hookPostProcess = middlewares(smallPubs, hookRaises(postSuccess), noMiddleware, 1) .
+ eq stopWithQueue = co1 .
+ eq killedTwice = co2 .
+ eq ackAtExpiry = sameInstant(0, noRetryPolicy, noDeadLetter) .
+ eq nackAtExpiry = sameInstant(1, noRetryPolicy, noDeadLetter) .
+ eq backoffAtExpiry = sameInstant(1, retryPolicy(10000, 600000), noDeadLetter) .
+ eq forwardAtExpiry = sameInstant(1, noRetryPolicy, deadLetter(topic(3), 1, 2)) .
+ eq sameTopic = newTopic(1, 1) .
+ eq setupFails = starting(5050, setupFailed, 0) .
+
+ *** A worker that has nothing to do and gets signals
+ op idle : TimeInf Configuration -> System .
+ eq idle(RS, CF) = one(noPubs, 0, 1000, 0, 0, 0, nothing, noMiddleware, noDeadLetter, RS, CF) .
+
+ *** Signals to a process that is down; two signals in the same instant
+ ops signalsWhenDown stopAndKill offlineAndKill : -> System .
+ eq signalsWhenDown = idle(0, at(10, sigkill) at(20, sigkill) at(30, sigterm) at(40, offline) at(50, setupFailed)) .
+ eq stopAndKill = idle(1, at(10, sigterm) at(10, sigkill)) .
+ eq offlineAndKill = idle(1, at(10, offline) at(10, sigkill)) .
+
+ *** "p", which is not UTF-8, ends the process in the instant in which it is killed
+ op crashAndKill : -> System .
+ eq crashAndKill = one(pub(topic(0), p, 50), 0, 1000, 0, 0, 0, nothing, noMiddleware, noDeadLetter, 0,
+                       at(6, sigkill)) .
+
+ *** The process is killed when "a" is being delivered; a handler slower than the
+ *** grace period; a message comes when there is no connection any more
+ ops killAtDelivery slowHandlerStop offlineAndMessage : -> System .
+ eq killAtDelivery = one(pub(topic(0), a, 50), 0, 1000, 0, 0, 0, nothing, noMiddleware, noDeadLetter, 0,
+                         at(5, sigkill)) .
+ eq slowHandlerStop = one(pub(topic(0), a, 50), 0, 1000, 2, 0, 0, nothing, noMiddleware, noDeadLetter, 0,
+                          at(10, sigterm)) .
+ eq offlineAndMessage = one(smallPubs, 0, 1000, 0, 0, 0, nothing, noMiddleware, noDeadLetter, 0,
+                            at(10, offline)) .
+
+ *** The worker is stopped while it creates its topic
+ op stopNewTopic : -> System .
+ eq stopNewTopic = signalAt(5050, to process(0) from system : sigterm, newSubscription) .
+
+ *** An older application keeps a message that failed until max_lease_duration
+ op keptMessage : -> System .
+ eq keptMessage = one(pub(topic(0), a, 50), 0, 1000, 0, 1, 0, nothing, noMiddleware, noDeadLetter, 0, none) .
+
+ *** A worker with two subscriptions starts and gets C in the ms T. OB is
+ *** published in the first one before that
+ op opening : Outbox Configuration -> System .
+ eq opening(OB, CF)
+  = { publ(0, OB) top(0, subscription(0))
+      sub(0, noStreams, noFilter, noRetryPolicy, noDeadLetter, inf)
+      sub(1, noStreams, noFilter, noRetryPolicy, noDeadLetter, inf)
+      notOpen(cli(0, 0, 0, config0, 0, 2, set0(noMiddleware)))
+      notOpen(cli(1, 1, 0, config0, 0, 1, set1(noMiddleware)))
+      startsIn(1000, proc(0, client(0) client(1), down, 1)) netw(0, nothing) CF } .
+
+ ops offlineAtStart offlineOpening stopOpening poisonOpening : -> System .
+ eq offlineAtStart = opening(noPubs, at(1101, offline)) .
+ eq offlineOpening = opening(noPubs, at(1102, offline)) .
+ eq stopOpening = opening(noPubs, at(1102, sigterm)) .
+ eq poisonOpening = opening(pub(topic(0), p, 50), none) .
+
+ *** It gets C while it creates its subscriptions, and starts again. With
+ *** SLOW-SETUP the answer to the first process can come to the second one
+ ops stopStarting killStarting failStarting : -> System .
+ eq stopStarting = opening(noPubs, at(1020, sigterm)) .
+ eq killStarting = opening(noPubs, at(1020, sigkill)) .
+ eq failStarting = opening(noPubs, at(1020, setupFailed)) .
+
+ *** The second worker creates the subscription when the first one has created
+ *** the topic and is going to create it too
+ op sameSubscription : -> System .
+ eq sameSubscription = newTopic(60, 0) .
+
+ *** Nothing is lost, but the answer of a call can come after its timeout. Only
+ *** with SLOW-ANSWERS or other delays like those
+ ops lateAccepted lateRefused : -> System .
+ eq lateAccepted = onePub(false, 0, nothing) .
+ eq lateRefused = noTopicFree .
+
+ *** With a stopwatch
+ op timed : -> System .
+ eq timed = within(20, noTopicFree) .
+endom
+
+*** An answer can come after its call has been given up, 70 s later. It is
+*** against H2 (coherence_notes.md), so it is only for the rules
+omod SLOW-ANSWERS is
+ inc TIMED-DELAYS .
+ inc FANOUT-AT-ONCE .
+ inc RENEW-LATE .
+ inc TIMED-NETWORK .
+ inc TIMED-INTERNAL .
+ inc TIMED-PUBSUB .
+
+ var  K : NzNat .
+ var  X : Oid .
+
+ eq publishDelay = 5 .
+ eq answerDelay = 5, 70000 .
+ eq retryDelay(K) = 0 .
+ eq setupDelay = 50 .
+ eq connectDelay = 1 .
+ eq ackDelay = 1 .
+ eq checkDelay = 0 .
+ eq dispatchDelay = 1 .
+ eq restartDelay = 5000 .
+ eq handlerDelay(X) = 100 .
+endom
+
+*** Creating a subscription can take longer than starting a process again, and a
+*** process can take 1 s until it looks at its clients
+omod SLOW-SETUP is
+ inc TIMED-DELAYS .
+ inc FANOUT-AT-ONCE .
+ inc RENEW-LATE .
+ inc TIMED-NETWORK .
+ inc TIMED-INTERNAL .
+ inc TIMED-PUBSUB .
+
+ var  K : NzNat .
+ var  X : Oid .
+
+ eq publishDelay = 5 .
+ eq answerDelay = 5 .
+ eq retryDelay(K) = 0 .
+ eq setupDelay = 50, 6000 .
+ eq connectDelay = 1 .
+ eq ackDelay = 1 .
+ eq checkDelay = 0, 1000 .
+ eq dispatchDelay = 1 .
+ eq restartDelay = 5000 .
+ eq handlerDelay(X) = 100 .
+endom
+
+******************
+*** Invariants ***
+******************
+
+*** What has to be true in every state. broken(S) gives the names of those that
+*** S breaks. The messages are looked for wherever they are: in a sending task,
+*** on their way or already arrived. The count of deliveries is only used below
+*** 7, because from then on it alternates between 7 and 8.
+***
+*** From the proof of the small model (reduccion-coherente), adapted: entries,
+*** deliveredOnce, neverBack. From coherence_notes.md: oneStream, openAndClose,
+*** googleCalls (P1), answersInTime (H2) and extendsFirst (H4).
+*** New: credits and leaseHasStream; and for the timers of what an object waits
+*** for or does, runningEnds, closeKeepsHandlers, killLeavesNothing,
+*** deliversAtOnce, renewsIfOpen and processTimer; oneAnswer, for the
+*** connections of a process; and clientsToOpen, for its start.
+omod INVARIANTS is
+ inc TIMED-SYNTAX .
+
+ sort Broken .
+
+ op nothing : -> Broken [ctor] .
+ op __ : Broken Broken -> Broken [ctor assoc comm id: nothing] .
+ ops entries deliveredOnce neverBack oneStream openAndClose googleCalls answersInTime
+     extendsFirst credits leaseHasStream runningEnds closeKeepsHandlers killLeavesNothing
+     deliversAtOnce renewsIfOpen processTimer oneAnswer clientsToOpen : -> Broken [ctor] .
+
+ vars S X Y CL TN G PR : Oid .
+ vars CF CF' : Configuration .
+ vars ML AR ML' : MsgList .
+ vars OS OS' FL : OidList .
+ var  ST : ProcessStatus .
+ vars P AD AD' : NzNat .
+ vars PM PM' : PubMsg .
+ vars TI RT : TimeInf .
+ vars D D' : Delivery .
+ var  DS : Deliveries .
+ var  CM : ClientMode .
+ var  TD : TimerData .
+ var  VS : TimeSet .
+ vars N K K' : Nat .
+ var  SS : Streams .
+ var  NS : Numbers .
+ var  OB : Object .
+ var  B : Backlog .
+ var  TS : Timers .
+ var  C : Content .
+ var  BR : Broken .
+ var  PH : Phase .
+ var  CA : Calls .
+ var  T : Timer .
+ var  Q : Queue .
+ var  M : Msg .
+
+ op _unless_ : Broken Bool -> Broken .
+ eq BR unless true = nothing .
+ eq BR unless false = BR .
+
+ *** All the messages of a state, and those that have arrived. They are lists,
+ *** so that no equation of a reduced model applies to them
+ ops messages arrived : Configuration -> MsgList .
+ eq messages(none) = nil .
+ eq messages([ML] CF) = ML ; messages(CF) .
+ eq messages(dly(M, VS) CF) = M ; messages(CF) .
+ eq messages(M CF) = M ; messages(CF) .
+ eq messages(OB CF) = messages(CF) .
+ eq arrived(M CF) = M ; arrived(CF) .
+ eq arrived(CF) = nil [owise] .
+
+ op broken : System -> Broken .
+ eq broken({ CF }) = each(CF, CF, messages(CF), arrived(CF)) .
+
+ op each : Configuration Configuration MsgList MsgList -> Broken .
+ eq each(OB CF', CF, ML, AR) = check(OB, CF, ML, AR) each(CF', CF, ML, AR) .
+ eq each(CF', CF, ML, AR) = nothing [owise] .
+
+ op check : Object Configuration MsgList MsgList -> Broken .
+ eq check(OB, CF, ML, AR) = nothing [owise] .
+ eq check(< S : Subscription | streams : SS, backlog : B, timers : TS, retention : RT >, CF, ML, AR)
+  = (entries unless goodEntries(B, dropAll(delivering, TS), RT))
+    (deliversAtOnce unless (only(delivering, TS) == nextDelivery(SS, B)))
+    (deliveredOnce unless noneTwice(inClients(S, CF, ML)))
+    (neverBack unless allNew(S, known(S, B, CF, ML), ML))
+    (oneStream unless noneTwice(SS))
+    (credits unless goodCredits(SS, B, CF))
+    (leaseHasStream unless allHaveStream(B, SS))
+    (extendsFirst unless goodOrder(S, AR, ML)) .
+ eq check(< CL : Client | subscription : S, mode : CM, running : DS, timers : TS >, CF, ML, AR)
+  = (openAndClose unless opened(CL, S, CM, CF, ML))
+    (runningEnds unless goodHandlers(DS, TS))
+    (closeKeepsHandlers unless (CM =/= closed or noHandlers(TS) == noTimer))
+    (renewsIfOpen unless (ends(renewing, TS) == (if CM == closed then 0 else 1 fi))) .
+ eq check(< G : PublisherClient | calls : CA, timers : TS >, CF, ML, AR)
+  = (googleCalls unless goodCalls(CA, TS))
+    (answersInTime unless noneLate(G, TS, AR)) .
+ eq check(< PR : Process | clients : OS, waitingFor : OS', failed : FL, status : ST,
+                         connection : K, closed : NS, timers : TS >, CF, ML, AR)
+  = (closeKeepsHandlers unless (ST =/= draining or allPending(OS', PR, CF, ML)))
+    (killLeavesNothing unless (ST =/= down or allEmpty(OS, PR, CF, ML)))
+    (processTimer unless goodProcess(ST, FL, TS))
+    (oneAnswer unless (toCome(OS, ML) == (closedIf(ST == starting, K) ; NS)))
+    (clientsToOpen unless (ST =/= checking or (OS' =/= noOids and OS' endOf OS))) .
+
+ *** entries: a backlog has one entry at most for each message. If it is leased
+ *** or waiting it has one timer, that ends; if it is available, none. With a
+ *** retention, each entry has another one. No timer is left without an entry
+ op goodEntries : Backlog Timers TimeInf -> Bool .
+ eq goodEntries(noEntries, TS, RT) = TS == noTimer .
+ eq goodEntries([PM, PH, N] B, TS, RT)
+  = not PM inBacklog B
+    and ends(delivery(PM), TS) == (if PH == available then 0 else 1 fi)
+    and ends(retained(PM), TS) == (if RT == inf then 0 else 1 fi)
+    and goodEntries(B, drop(delivery(PM), drop(retained(PM), TS)), RT) .
+
+ op _inBacklog_ : PubMsg Backlog -> Bool .
+ eq PM inBacklog noEntries = false .
+ eq PM inBacklog ([PM', PH, N] B) = PM == PM' or PM inBacklog B .
+
+ *** Timers with some data that end
+ op ends : TimerData Timers -> Nat .
+ eq ends(TD, [N ; P ; TD] TS) = s ends(TD, TS) .
+ eq ends(TD, TS) = 0 [owise] .
+
+ op drop : TimerData Timers -> Timers .
+ eq drop(TD, [N ; P ; TD] TS) = drop(TD, TS) .
+ eq drop(TD, TS) = TS [owise] .
+
+ *** deliveredOnce: a delivery is only in one place: on its way to a client, in
+ *** a queue or in a thread, which has a timer
+ op inClients : Oid Configuration MsgList -> Deliveries .
+ eq inClients(S, CF, nil) = queues(S, CF) & threads(S, CF) .
+ eq inClients(S, CF, (to CL from S : deliver(D)) ; ML) = D & inClients(S, CF, ML) .
+ eq inClients(S, CF, M ; ML) = inClients(S, CF, ML) [owise] .
+
+ op queues : Oid Configuration -> Deliveries .
+ eq queues(S, < CL : Client | subscription : S, queue : Q > CF) = toSet(Q) & queues(S, CF) .
+ eq queues(S, CF) = nobody [owise] .
+
+ op threads : Oid Configuration -> Deliveries .
+ eq threads(S, < CL : Client | subscription : S, timers : TS > CF) = handledIn(TS) & threads(S, CF) .
+ eq threads(S, CF) = nobody [owise] .
+
+ op handledIn : Timers -> Deliveries .
+ eq handledIn([TI ; P ; handling(D)] TS) = D & handledIn(TS) .
+ eq handledIn(TS) = nobody [owise] .
+
+ op toSet : Queue -> Deliveries .
+ eq toSet(noQueue) = nobody .
+ eq toSet(D ; Q) = D & toSet(Q) .
+
+ op noneTwice : Deliveries -> Bool .
+ ceq noneTwice(d(PM, N) & d(PM, N) & DS) = false if N < 7 .
+ eq noneTwice(DS) = true [owise] .
+
+ *** neverBack: when a message gets to a subscription, this has never had it
+ op known : Oid Backlog Configuration MsgList -> Deliveries .
+ eq known(S, B, CF, ML) = ofBacklog(B) & inClients(S, CF, ML) & held(S, CF) & told(S, ML) .
+
+ op ofBacklog : Backlog -> Deliveries .
+ eq ofBacklog(noEntries) = nobody .
+ eq ofBacklog([PM, PH, N] B) = d(PM, N) & ofBacklog(B) .
+
+ op held : Oid Configuration -> Deliveries .
+ eq held(S, < CL : Client | subscription : S, timers : TS > CF) = heldIn(TS) & held(S, CF) .
+ eq held(S, CF) = nobody [owise] .
+
+ op heldIn : Timers -> Deliveries .
+ eq heldIn([TI ; P ; held(D)] TS) = D & heldIn(TS) .
+ eq heldIn(TS) = nobody [owise] .
+
+ op told : Oid MsgList -> Deliveries .
+ eq told(S, nil) = nobody .
+ eq told(S, (to S from CL : ack(D)) ; ML) = D & told(S, ML) .
+ eq told(S, (to S from CL : nack(D)) ; ML) = D & told(S, ML) .
+ eq told(S, (to S from CL : extend(DS, P)) ; ML) = DS & told(S, ML) .
+ eq told(S, M ; ML) = told(S, ML) [owise] .
+
+ op allNew : Oid Deliveries MsgList -> Bool .
+ eq allNew(S, DS, nil) = true .
+ eq allNew(S, DS, (to S from X : publish(PM)) ; ML) = not PM isKnownIn DS and allNew(S, DS, ML) .
+ eq allNew(S, DS, M ; ML) = allNew(S, DS, ML) [owise] .
+
+ op _isKnownIn_ : PubMsg Deliveries -> Bool .
+ eq PM isKnownIn (d(PM, N) & DS) = true .
+ eq PM isKnownIn DS = false [owise] .
+
+ *** oneStream: a subscription has one stream at most with each client
+ op noneTwice : Streams -> Bool .
+ eq noneTwice(SS stream(X, K, AD) stream(X, K', AD')) = false .
+ eq noneTwice(SS) = true [owise] .
+
+ *** credits: those that are left and the messages that it has leased are, in
+ *** all, the messages that the client accepts
+ op goodCredits : Streams Backlog Configuration -> Bool .
+ eq goodCredits(noStreams, B, CF) = true .
+ eq goodCredits(stream(CL, K, AD) SS, B, CF)
+  = K + leasedTo(CL, B) == accepts(CL, CF) and goodCredits(SS, B, CF) .
+
+ op leasedTo : Oid Backlog -> Nat .
+ eq leasedTo(CL, noEntries) = 0 .
+ eq leasedTo(CL, [PM, PH, N] B) = (if PH == leased(CL) then 1 else 0 fi) + leasedTo(CL, B) .
+
+ op accepts : Oid Configuration -> Nat .
+ eq accepts(CL, < CL : Client | maxMessages : K > CF) = K .
+
+ *** leaseHasStream: if a lease takes a credit of a client, this has a stream
+ op allHaveStream : Backlog Streams -> Bool .
+ eq allHaveStream(noEntries, SS) = true .
+ eq allHaveStream([PM, leased(CL), N] B, SS)
+  = (CL == noClient or CL isIn SS) and allHaveStream(B, SS) .
+ eq allHaveStream([PM, PH, N] B, SS) = allHaveStream(B, SS) [owise] .
+
+ op _isIn_ : Oid Streams -> Bool .
+ eq CL isIn (stream(CL, K, AD) SS) = true .
+ eq CL isIn SS = false [owise] .
+
+ *** extendsFirst: when an ACK or a NACK arrives, no extension that its client
+ *** sent before is still on its way
+ op goodOrder : Oid MsgList MsgList -> Bool .
+ eq goodOrder(S, nil, ML) = true .
+ eq goodOrder(S, (to S from CL : ack(D)) ; AR, ML) = not extends(CL, D, ML) and goodOrder(S, AR, ML) .
+ eq goodOrder(S, (to S from CL : nack(D)) ; AR, ML) = not extends(CL, D, ML) and goodOrder(S, AR, ML) .
+ eq goodOrder(S, M ; AR, ML) = goodOrder(S, AR, ML) [owise] .
+
+ op extends : Oid Delivery MsgList -> Bool .
+ eq extends(CL, d(PM, N), nil) = false .
+ eq extends(CL, d(PM, N), (to S from CL : extend(DS, P)) ; ML)
+  = (N < 7 and d(PM, N) isIn DS) or extends(CL, d(PM, N), ML) .
+ eq extends(CL, D, M ; ML) = extends(CL, D, ML) [owise] .
+
+ *** openAndClose: each stream is opened once and closed once. A client that is
+ *** not closed has one stream that nobody is going to close; a closed one, none
+ op opened : Oid Oid ClientMode Configuration MsgList -> Bool .
+ eq opened(CL, S, CM, CF, ML)
+  = opens(CL, ML) + streams(CL, S, CF) == (if CM == closed then 0 else 1 fi) + closes(CL, ML) .
+
+ ops opens closes : Oid MsgList -> Nat .
+ eq opens(CL, nil) = 0 .
+ eq opens(CL, (to S from CL : openStream(K, AD)) ; ML) = s opens(CL, ML) .
+ eq opens(CL, M ; ML) = opens(CL, ML) [owise] .
+ eq closes(CL, nil) = 0 .
+ eq closes(CL, (to S from CL : closeStream) ; ML) = s closes(CL, ML) .
+ eq closes(CL, M ; ML) = closes(CL, ML) [owise] .
+
+ op streams : Oid Oid Configuration -> Nat .
+ eq streams(CL, S, < S : Subscription | streams : SS > CF) = streamsOf(CL, SS) .
+
+ op streamsOf : Oid Streams -> Nat .
+ eq streamsOf(CL, stream(CL, K, AD) SS) = s streamsOf(CL, SS) .
+ eq streamsOf(CL, SS) = 0 [owise] .
+
+ *** runningEnds: each thread has one timer, that ends, and there are no others
+ op goodHandlers : Deliveries Timers -> Bool .
+ eq goodHandlers(D & DS, [N ; P ; handling(D)] TS) = goodHandlers(DS, TS) .
+ eq goodHandlers(DS, TS) = DS == nobody and handledIn(TS) == nobody [owise] .
+
+ *** closeKeepsHandlers: a closed client only has the timers of its handlers. While
+ *** its process waits for a client, this has a handler running, or it is going to
+ *** be told to end, or it has already told that it has
+ op noHandlers : Timers -> Timers .
+ eq noHandlers([TI ; P ; handling(D)] TS) = noHandlers(TS) .
+ eq noHandlers(TS) = TS [owise] .
+
+ op allPending : OidList Oid Configuration MsgList -> Bool .
+ eq allPending(noOids, PR, CF, ML) = true .
+ eq allPending(CL OS, PR, CF, ML)
+  = (runs(CL, CF) or sent(CL, PR, close, ML) or sent(CL, PR, finish, ML) or sent(PR, CL, ended, ML))
+    and allPending(OS, PR, CF, ML) .
+
+ op runs : Oid Configuration -> Bool .
+ eq runs(CL, < CL : Client | running : D & DS > CF) = true .
+ eq runs(CL, CF) = false [owise] .
+
+ *** Is the message (to X from Y : C) on its way?
+ op sent : Oid Oid Content MsgList -> Bool .
+ eq sent(X, Y, C, ML ; (to X from Y : C) ; ML') = true .
+ eq sent(X, Y, C, ML) = false [owise] .
+
+ *** killLeavesNothing: when a process is down, its clients are closed, run
+ *** nothing and have no timers, or they are going to be killed
+ op allEmpty : OidList Oid Configuration MsgList -> Bool .
+ eq allEmpty(noOids, PR, CF, ML) = true .
+ eq allEmpty(CL OS, PR, CF, ML)
+  = (isEmpty(CL, CF) or sent(CL, PR, kill, ML)) and allEmpty(OS, PR, CF, ML) .
+
+ op isEmpty : Oid Configuration -> Bool .
+ eq isEmpty(CL, < CL : Client | mode : closed, running : nobody, queue : noQueue, timers : noTimer > CF) = true .
+ eq isEmpty(CL, CF) = false [owise] .
+
+ *** googleCalls: each message that Google's client has not finished with has
+ *** the timer of the total time, and either that of the call in course or that of
+ *** the wait before the next one. There are no other timers
+ op goodCalls : Calls Timers -> Bool .
+ eq goodCalls(noCalls, TS) = TS == noTimer .
+ eq goodCalls(call(TN, PM, N) CA, TS)
+  = timersOf(allCalls(PM), TS) == 1
+    and timersOf(oneCall(PM), TS) + timersOf(nextCall(PM), TS) == 1
+    and callsOf(PM, CA) == 0
+    and goodCalls(CA, dropAll(allCalls(PM), dropAll(oneCall(PM), dropAll(nextCall(PM), TS)))) .
+
+ op timersOf : TimerData Timers -> Nat .
+ eq timersOf(TD, [TI ; P ; TD] TS) = s timersOf(TD, TS) .
+ eq timersOf(TD, TS) = 0 [owise] .
+
+ op dropAll : TimerData Timers -> Timers .
+ eq dropAll(TD, [TI ; P ; TD] TS) = dropAll(TD, TS) .
+ eq dropAll(TD, TS) = TS [owise] .
+
+ op callsOf : PubMsg Calls -> Nat .
+ eq callsOf(PM, call(TN, PM, N) CA) = s callsOf(PM, CA) .
+ eq callsOf(PM, CA) = 0 [owise] .
+
+ *** answersInTime: no answer arrives when the timeout of its call is over
+ op noneLate : Oid Timers MsgList -> Bool .
+ eq noneLate(G, TS, nil) = true .
+ eq noneLate(G, TS, (to G from TN : accepted(PM)) ; ML) = not over(PM, TS) and noneLate(G, TS, ML) .
+ eq noneLate(G, TS, (to G from TN : refused(PM)) ; ML) = not over(PM, TS) and noneLate(G, TS, ML) .
+ eq noneLate(G, TS, M ; ML) = noneLate(G, TS, ML) [owise] .
+
+ op over : PubMsg Timers -> Bool .
+ ceq over(PM, [0 ; P ; oneCall(PM')] TS) = true if PM' = original(PM) .
+ eq over(PM, TS) = false [owise] .
+
+ *** deliversAtOnce: a subscription has one timer delivering. It is at 0 if there is
+ *** a message available and a client that accepts it, and off if not
+ op only : TimerData Timers -> Timers .
+ eq only(TD, [TI ; P ; TD] TS) = [TI ; P ; TD] only(TD, TS) .
+ eq only(TD, TS) = noTimer [owise] .
+
+ *** renewsIfOpen: a client has one timer renewing, that ends, until it is closed
+ *** processTimer: a process has one timer. It is that of checking the connection
+ *** when it is checking it and only then; that of looking at its clients when it
+ *** is up and one of them has failed, and only then; that of starting again, only
+ *** if it is down; and that of the grace period runs only if it is draining
+ op goodProcess : ProcessStatus OidList Timers -> Bool .
+ eq goodProcess(ST, FL, [N ; P ; checkingNet]) = ST == checking .
+ eq goodProcess(ST, FL, [N ; P ; looking]) = ST == up and FL =/= noOids .
+ eq goodProcess(ST, FL, [N ; P ; restarting]) = ST == down .
+ eq goodProcess(ST, FL, [N ; P ; grace]) = ST == draining .
+ eq goodProcess(ST, FL, [inf ; P ; grace]) = ST =/= checking and (ST =/= up or FL == noOids) .
+ eq goodProcess(ST, FL, TS) = false [owise] .
+
+ *** oneAnswer: a process that is creating its subscriptions has one call or
+ *** answer on its way in its connection, each connection that it has closed has
+ *** another one, and there are no others
+ op toCome : OidList MsgList -> Numbers .
+ eq toCome(OS, nil) = none .
+ eq toCome(OS, (to CL via K from Y : C) ; ML) = (if CL in OS then K else none fi) ; toCome(OS, ML) .
+ eq toCome(OS, (to X from CL via K : C) ; ML) = (if CL in OS then K else none fi) ; toCome(OS, ML) .
+ eq toCome(OS, M ; ML) = toCome(OS, ML) [owise] .
+
+ op _in_ : Oid OidList -> Bool .
+ eq CL in noOids = false .
+ eq CL in (X OS) = CL == X or CL in OS .
+
+ *** clientsToOpen: a process that is checking its connection has some client to
+ *** open yet. Those are the last ones of its list, in the same order
+ op _endOf_ : OidList OidList -> Bool .
+ eq OS endOf (OS' OS) = true .
+ eq OS endOf OS' = false [owise] .
+
+ *** Time is stopped: a message, a task or a timer at 0 does not let it advance.
+ *** If no rule can be applied, it never will
+ op timeStopped : System -> Bool .
+ eq timeStopped({ CF }) = mte(CF) == 0 .
+endom
+
+*******************************
+*** Checks at the metalevel ***
+*******************************
+
+fmod MODEL-CHECKS is
+ pr META-LEVEL .
+ pr CONVERSION .
+
+ sorts Trigger Triggers .
+ sorts Triggered Triggereds .
+ sorts Use Uses .
+ sorts Verdict Verdicts .
+ subsort Trigger < Triggers .
+ subsort Triggered < Triggereds .
+ subsort Use < Uses .
+ subsort Verdict < Verdicts .
+
+ *** A message from an object to itself is shown apart: those are not in the
+ *** real system
+ ops message selfMessage timer : Qid -> Trigger [ctor] .
+ op nothing : -> Triggers [ctor] .
+ op _+_ : Triggers Triggers -> Triggers [ctor assoc comm id: nothing] .
+
+ *** label : triggers, objects
+ op _:_`,_objects : Qid Triggers Nat -> Triggered [ctor format (n o o o o o o)] .
+ op none : -> Triggereds [ctor] .
+ op __ : Triggereds Triggereds -> Triggereds [ctor assoc id: none] .
+
+ *** For each rule, the first of the scenarios where it can be applied
+ op _usedIn_ : Qid Qid -> Use [ctor format (n o o o)] .
+ op _isUnused : Qid -> Use [ctor format (n o o)] .
+ op none : -> Uses [ctor] .
+ op __ : Uses Uses -> Uses [ctor assoc id: none] .
+
+ *** scenario : invariants that the first bad state breaks; or timeStopped
+ op _breaks_ : Qid Term -> Verdict [ctor format (n o o o)] .
+ op none : -> Verdicts [ctor] .
+ op __ : Verdicts Verdicts -> Verdicts [ctor assoc id: none] .
+
+ vars M L Q Q' Q1 : Qid .
+ vars TL TL' : TermList .
+ var  SB : Substitution .
+ vars TR TR' : Triggers .
+ vars SC SC' : QidList .
+ vars T T' U V : Term .
+ var  TG : Triggereds .
+ var  CD : Condition .
+ var  CO : Constant .
+ var  VA : Variable .
+ var  RS : RuleSet .
+ var  AS : AttrSet .
+ var  TT : Trigger .
+ var  MO : Module .
+ var  QS : QidSet .
+ var  B : Bound .
+ var  TY : Type .
+ var  R : Rule .
+ var  N : Nat .
+
+ *** The elements of a configuration
+ op elems : Term -> TermList .
+ eq elems('__[TL]) = TL .
+ eq elems(T) = T [owise] .
+
+ ***************************
+ *** 1. What triggers a rule
+ ***************************
+
+ op triggers : TermList -> Triggers .
+ eq triggers(empty) = nothing .
+ eq triggers(('to_from_:_[T, U, V], TL)) = (if T == U then selfMessage(top(V)) else message(top(V)) fi) + triggers(TL) .
+ eq triggers(('<_:_|_>[T, U, V], TL)) = expired(V) + triggers(TL) .
+ eq triggers((T, TL)) = triggers(TL) [owise] .
+
+ *** The timers of an object at 0
+ op expired : TermList -> Triggers .
+ eq expired(empty) = nothing .
+ eq expired(('`[_;_;_`]['0.Zero, T, U], TL)) = timer(top(U)) + expired(TL) .
+ eq expired((Q[TL], TL')) = expired(TL) + expired(TL') [owise] .
+ eq expired((CO, TL)) = expired(TL) .
+ eq expired((VA, TL)) = expired(TL) .
+
+ op top : Term -> Qid .
+ eq top(Q[TL]) = Q .
+ eq top(CO) = getName(CO) .
+ eq top(VA) = getName(VA) .
+
+ op objects : TermList -> Nat .
+ eq objects(empty) = 0 .
+ eq objects(('<_:_|_>[T, U, V], TL)) = s objects(TL) .
+ eq objects((T, TL)) = objects(TL) [owise] .
+
+ op triggered : Qid -> Triggereds .
+ eq triggered(M) = triggeredIn(upRls(M, true)) .
+
+ op triggeredIn : RuleSet -> Triggereds .
+ eq triggeredIn(none) = none .
+ eq triggeredIn(R RS)
+  = (label(R) : triggers(elems(left(R))), objects(elems(left(R))) objects) triggeredIn(RS) .
+
+ op label : Rule -> Qid .
+ eq label(rl T => T' [label(L) AS] .) = L .
+ eq label(crl T => T' if CD [label(L) AS] .) = L .
+ eq label(R) = 'noLabel [owise] .
+
+ op left : Rule -> Term .
+ eq left(rl T => T' [AS] .) = T .
+ eq left(crl T => T' if CD [AS] .) = T .
+
+ *** Those that do not have exactly one trigger and one object
+ op notTriggered : Qid -> Triggereds .
+ eq notTriggered(M) = exceptions(triggered(M)) .
+
+ op exceptions : Triggereds -> Triggereds .
+ eq exceptions(none) = none .
+ eq exceptions((L : TT, 1 objects) TG) = exceptions(TG) .
+ eq exceptions((L : TR, N objects) TG) = (L : TR, N objects) exceptions(TG) [owise] .
+
+ *** Only those triggered by a message of the object to itself
+ op selfTriggered : Qid -> Triggereds .
+ eq selfTriggered(M) = selves(triggered(M)) .
+
+ op selves : Triggereds -> Triggereds .
+ eq selves(none) = none .
+ eq selves((L : selfMessage(Q) + TR, N objects) TG) = (L : selfMessage(Q) + TR, N objects) selves(TG) .
+ eq selves((L : TR, N objects) TG) = selves(TG) [owise] .
+
+ **********************************
+ *** 2. Where a rule can be applied
+ **********************************
+
+ *** The module with the scenarios and the invariants
+ op checked : Qid -> Module [memo] .
+ eq checked(M) = (mod 'CHECKED is including 'SCENARIOS . including 'INVARIANTS . including M .
+                  sorts none . none none none none none endm) .
+
+ op scenario : Qid -> Constant .
+ eq scenario(Q) = qid(string(Q) + ".System") .
+
+ *** A rule can be applied in a state if its left side matches and its condition
+ *** holds, so it is enough to look for a state like that
+ op pattern : Term -> Term .
+ eq pattern('`{_`}[T]) = '`{_`}[T] .
+ eq pattern(T) = '`{_`}['__[elems(T), 'Rest#:Configuration]] [owise] .
+
+ op condition : Rule -> Condition .
+ eq condition(rl T => T' [AS] .) = nil .
+ eq condition(crl T => T' if CD [AS] .) = CD .
+
+ op applies : Module Rule Qid Bound -> Bool .
+ eq applies(MO, R, Q, B)
+  = found(metaSearch(MO, scenario(Q), pattern(left(R)), condition(R), '*, B, 0)) .
+
+ op found : ResultTriple? -> Bool .
+ eq found(failure) = false .
+ eq found({T, TY, SB}) = true .
+
+ op uses : Qid QidList Bound -> Uses .
+ eq uses(M, SC, B) = usesOf(checked(M), upRls(M, true), SC, B) .
+
+ op usesOf : Module RuleSet QidList Bound -> Uses .
+ eq usesOf(MO, none, SC, B) = none .
+ eq usesOf(MO, R RS, SC, B) = firstUse(MO, R, SC, B) usesOf(MO, RS, SC, B) .
+
+ op firstUse : Module Rule QidList Bound -> Use .
+ eq firstUse(MO, R, nil, B) = label(R) isUnused .
+ eq firstUse(MO, R, Q SC, B) = if applies(MO, R, Q, B) then label(R) usedIn Q else firstUse(MO, R, SC, B) fi .
+
+ *** Only some rules
+ op only : QidSet RuleSet -> RuleSet .
+ eq only(QS, none) = none .
+ eq only(QS, R RS) = (if label(R) in QS then R else none fi) only(QS, RS) .
+
+ op usesOnly : Qid QidSet QidList Bound -> Uses .
+ eq usesOnly(M, QS, SC, B) = usesOf(checked(M), only(QS, upRls(M, true)), SC, B) .
+
+ *** All the scenarios where a rule can be applied
+ op usedIn : Qid Qid QidList Bound -> QidList .
+ eq usedIn(M, L, SC, B) = allUses(checked(M), only(L, upRls(M, true)), SC, B) .
+
+ op allUses : Module RuleSet QidList Bound -> QidList .
+ eq allUses(MO, RS, nil, B) = nil .
+ eq allUses(MO, R, Q SC, B) = (if applies(MO, R, Q, B) then Q else nil fi) allUses(MO, R, SC, B) .
+
+ *****************
+ *** 3. Invariants
+ *****************
+
+ op violations : Qid QidList Bound -> Verdicts .
+ eq violations(M, SC, B) = violationsIn(checked(M), SC, B) .
+
+ op violationsIn : Module QidList Bound -> Verdicts .
+ eq violationsIn(MO, nil, B) = none .
+ eq violationsIn(MO, Q SC, B)
+  = verdict(Q, metaSearch(MO, scenario(Q), 'S:System,
+        'B:Broken := 'broken['S:System] /\ '_=/=_['B:Broken, 'nothing.Broken] = 'true.Bool, '*, B, 0))
+    verdict(Q, metaSearch(MO, scenario(Q), 'S:System,
+        'timeStopped['S:System] = 'true.Bool, '!, B, 0))
+    violationsIn(MO, SC, B) .
+
+ op verdict : Qid ResultTriple? -> Verdicts .
+ eq verdict(Q, failure) = none .
+ eq verdict(Q, {T, TY, 'B:Broken <- U ; SB}) = Q breaks U .
+ eq verdict(Q, {T, TY, SB}) = Q breaks 'timeStopped.Broken [owise] .
+endfm

@@ -5,26 +5,30 @@ load pubsub_timed_reduced.maude
 *** behaviour; the others test the rest of the model.
 omod COINCIDENCES is
  inc TIMED-TEST .
- vars OB : Outbox .
- vars CF : Configuration .
- vars N K E J : Nat .
- var  RS : TimeInf .
- var  LK : LossKinds .
- var  CH : Chain .
- var  DL : DeadLetter .
+
+ vars N K E J T T' L : Nat .
  vars RP RP' : RetryPolicy .
- vars T T' : Nat .
+ var  CF : Configuration .
+ var  DL : DeadLetter .
+ var  LK : LossKinds .
+ var  RS : TimeInf .
+ var  OB : Outbox .
+ var  C : Content .
+ var  CH : Chain .
+ var  P : NzNat .
+
  *** One subscription and one client: publications, from the ms J; credits,
  *** client, exceptions, losses, middlewares, dead letter topic, restarts
  op one : Outbox Nat Nat Nat Nat Nat LossKinds Chain DeadLetter TimeInf Configuration -> System .
- eq one(OB, J, N, K, E, L:Nat, LK, CH, DL, RS, CF)
+ eq one(OB, J, N, K, E, L, LK, CH, DL, RS, CF)
   = { publFrom(J, 0, OB) top(0, subscription(0)) top(3, noOids)
       sub(0, stream(client(K), N, streamDeadline), noFilter, noRetryPolicy, DL, inf)
       limit(N, cli(K, 0, 0, config0, E, 2, settings(inherit, noFilter, never, CH)))
-      proc(0, client(K), up, RS) netw(L:Nat, LK)
+      proc(0, client(K), up, RS) netw(L, LK)
       CF } .
+
  op at : Nat Content -> Configuration .
- eq at(T, C:Content) = dly(to process(0) from system : C:Content, T) .
+ eq at(T, C) = dly(to process(0) from system : C, T) .
 
  ops co1 co2 co3 co4 co5 co6 : -> System .
  eq co1 = one(pub(topic(0), a, 50) ; pub(topic(0), c, 50), 0, 1, 0, 0, 0, nothing,
@@ -50,6 +54,7 @@ omod COINCIDENCES is
  op lost : Nat Nat -> System .
  eq lost(N, T) = one(pub(topic(0), a, 50), 0, 1000, 2, 0, N, extensions, unrecoverableMiddleware,
                      noDeadLetter, 1, at(T, sigkill)) .
+
  *** The lease ends in the same instant in which the ack arrives, or the NACK
  *** if E = 1. The extension can be lost
  op sameInstant : Nat RetryPolicy DeadLetter -> System .
@@ -58,6 +63,7 @@ omod COINCIDENCES is
       sub(0, stream(client(0), 1000, 101), noFilter, RP, DL, inf)
       cli(0, 0, 0, config0, E, 2, set0(nackOn(transient)))
       proc(0, client(0), up, 1) netw(1, extensions) } .
+
  *** The lease, of 9000 ms, ends when the client extends it again
  op extendedAtTheEnd : -> System .
  eq extendedAtTheEnd
@@ -74,22 +80,30 @@ omod COINCIDENCES is
       < topic(0) : Topic | exists : false, subscriptions : noOids >
       < subscription(0) : Subscription | exists : false, streams : noStreams, backendFilter : noFilter,
           retryPolicy : noRetryPolicy, deadLetter : noDeadLetter, retention : inf,
-          backlog : noEntries, timers : noTimer >
+          backlog : noEntries, timers : [inf ; 1 ; delivering] >
       notOpen(cli(0, 0, 0, config(topic(0), noFilter, RP), 0, 1, set0(nackOn(transient))))
       notOpen(cli(3, 0, 1, config(topic(0), "origin" = v("user"), RP'), 0, 1, set0(nackOn(transient))))
-      proc(0, client(0), down, 1) proc(1, client(3), down, 0) netw(0, nothing)
-      dly(to process(0) from process(0) : started, T) dly(to process(1) from process(1) : started, T')
+      startsIn(T, proc(0, client(0), down, 1)) startsIn(T', proc(1, client(3), down, 0)) netw(0, nothing)
       at(T + 50, sigterm) } .
+
+ *** The slow client gets "c" just when it extends the leases for the first time
+ *** after acking "a", 71995 ms before: two extensions of "c" for different times
+ op twoSlow : NzNat -> System .
+ eq twoSlow(P)
+  = { publ(0, pub(topic(0), a, P) ; pub(topic(0), c, 50)) top(0, subscription(0))
+      sub(0, open(2), noFilter, noRetryPolicy, noDeadLetter, inf)
+      cli(2, 0, 0, config0, 0, 2, set0(unrecoverableMiddleware))
+      proc(0, client(2), up, 0) netw(0, nothing) } .
+
  *** A worker with two subscriptions gets a signal while it checks them
  op whileStarting : Nat Content -> System .
- eq whileStarting(T, C:Content)
+ eq whileStarting(T, C)
   = { publ(0, smallPubs) top(0, subscription(0)) 
       sub(0, noStreams, noFilter, noRetryPolicy, noDeadLetter, inf)
       sub(1, noStreams, noFilter, retryPolicy(10000, 600000), noDeadLetter, inf)
       notOpen(cli(0, 0, 0, config0, 0, 2, set0(noMiddleware)))
       notOpen(cli(1, 1, 0, config1, 0, 1, set1(noMiddleware)))
-      proc(0, client(0) client(1), down, 1) netw(0, nothing)
-      dly(to process(0) from process(0) : started, 1) at(T, C:Content) } .
+      startsIn(1, proc(0, client(0) client(1), down, 1)) netw(0, nothing) at(T, C) } .
 endom
 
 omod COIN-RULES-MIN is inc COINCIDENCES . inc RULES-MIN . endom

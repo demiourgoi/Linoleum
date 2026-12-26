@@ -2,78 +2,71 @@
 
 Decisions about the model in `pubsub_timed.maude` that the code alone does not
 explain. When a section says that something was run, it was with Relé 1.17.2 and
-google-cloud-pubsub 2.44.1 against a simulated Pub/Sub, never with Google Cloud.
+google-cloud-pubsub 2.44.1 against a simulated Pub/Sub. What was seen with the
+real one says "Google Cloud": sections 8, 14, 15 and 16.
 
-## 1. Messages that an object sends to itself
+## 1. No object sends a message to itself
 
-**Decision.** Six messages go from an object to itself. They are all the ones
-in the model:
+**Decision.** When an object has to do something later, or in another step, it
+sets one of its own timers. A message always comes from another object, or from
+the scenario (`system`).
 
-| Message | From and to | Sent by | Triggers | Delay |
+| Timer | Object | What it waits for | Set by | Triggers |
 |---|---|---|---|---|
-| `nextCall` | Google publisher | `send`, `call-timeout` | `call` | none for the first call; then the wait before trying again: 0, or up to 100 ms before the second call, 400 ms before the third, and so on up to 60 s |
-| `more` | Subscription | `arrives`, `arrives-retained`, `open-stream`, `credit`, `deliver`, `no-backoff`, `backoff-expired` | `deliver` or `nothing-to-deliver` | none |
-| `done` | Client | `run`, `done-next` (through `runs`) | `done`, `done-next`, `done-last` or `done-late` | how long the handler takes; 1 or 5 ms if the handler is not called |
-| `renew` | Client | `run`, `enqueue`, `hold-only` (through `renewIf`), `renew` | `renew`, `renew-nothing` or `late-renew` | wait until the next extension: 90 % of the last one; with `-RENEW`, 10 % or 90 % |
-| `connected` | Process | `consume`, `client-opened` | `connected` or `late-connected` | how long the check of the connection takes: 1 or 100 ms |
-| `started` | Process | `exit`, `grace-expired`, `killed`, `stop-draining`, `stop-starting`, `no-connection-starting` (through `startIf`, if there are restarts left) | `restart` | how long the process takes to start again: 5 or 20 s |
+| `nextCall(PM)` | Google publisher | the wait before repeating a call: 0, or up to 100 ms before the second call, 400 ms before the third, and so on up to 60 s | `call-timeout` | `call` |
+| `delivering` | Subscription | nothing: 0 if there is something to deliver, off if not | every rule that changes the backlog or the streams | `deliver` |
+| `handling(D)` | Client | the end of a handler; 1 or 5 ms if the handler is not called | `run`, `done-next` | `done`, `done-next`, `done-last` |
+| `renewing` | Client | the next extension of the leases: 90 % of the last one; with `-RENEW`, 10 % or 90 % | `open`, `renew` | `renew` |
+| `checkingNet` | Process | the check of the connection: 1 or 100 ms | `consume`, `client-opened` | `connected` |
+| `looking` | Process | until it looks at its clients: 0 or 1 s | `escaped`, `all-opened` | `crash` |
+| `restarting` | Process | until somebody starts it again: 5 or 20 s | the rules that end the process, if there are restarts left | `restart` |
 
-**Why.** The model follows the input format of the timed P transformation
-(Meseguer and Ölveczky, WRLA 2026), where a rule is triggered only by the
-arrival of a message or by the expiry of a timer. When an object has to do
-something later, or in another step, and no other object is going to tell it, it
-needs one of the two. The criterion is that of the header of
-`pubsub_timed.maude`: a fixed limit is a timer; what takes a variable time is a
-message with a delay.
+**Why.** A message to itself is not in the real system: nothing is sent, and it
+would not be in its traces. A wait and a job in course are of the object, so they
+belong in its state. When the process or the client ends they are deleted with it,
+as in Relé, and no rule is needed to ignore what comes too late.
 
-### 1.1. `nextCall`: it is time to call Pub/Sub
+**Before.** There were six such messages: `nextCall`, `more`, `done`, `renew`,
+`connected` and `started`. The rules `nothing-to-deliver`, `late-renew`,
+`renew-nothing`, `done-late` and `late-connected` are not needed any more.
 
-Google's publisher repeats a call that gets no answer. `send` accepts a message
-and sends `nextCall` for the first call. `call-timeout` sends it again when a
-call has had no answer for 60 s. When it arrives, `call` makes the call.
-Giving up is decided when a call fails, not when `nextCall` arrives: section 10.
+**When a wait can take several times,** the rule that sets the timer chooses one of
+them.
 
-**Why not a timer.** The wait between two calls varies: Google's client chooses
-it at random, up to a maximum that grows with each call. The two fixed limits,
-one call and all of them, are timers.
+**What it changes.** No verdict changes. With the timer of the handlers, a killed
+process leaves nothing on its way. The states are 13 % fewer in the median of the
+checks, and more in those with a long wait, because `renewing` never stops
+(section 5).
 
-**Why the first call uses it too.** It has no delay, so `send` could make that
-call itself. Then the call to Pub/Sub would be written in two rules, and `send`
-would set two timers, the total time and that of the call.
+**What it means for the timed P transformation:** section 17.
 
-### 1.2. `more`: there may be something to deliver
+### 1.1. `delivering`
 
-It is sent when something may have made a delivery possible. `deliver` delivers
-the oldest available message and sends another `more`; `nothing-to-deliver`
-ends the round. Each rule that sends it has its reason:
+`deliver` delivers one available message. After it, and after every rule that can
+make a delivery possible or impossible, `nextDelivery` sets the timer: 0 if some
+stream has credit and some message is available, off if not. So several messages
+are delivered in several steps of the same instant, and the delivery is written
+only once.
 
-- `arrives` and `arrives-retained`: there is a new message. Arriving and
-  delivering are two steps of the same instant, so the
-  delivery is written only once.
-- `open-stream`: a client connects, and there may be messages waiting.
-- `credit`: a client accepts one more message. Example: it accepts one at a time
-  and holds m1, while m2 waits. When m1 is done its credit arrives, and
-  something has to trigger the delivery of m2.
-- `deliver`: there may be more messages and more credit.
-- `no-backoff`: the lease of a message is over and there is no wait, so it is
-  available again at once.
-- `backoff-expired`: the same, when the wait of the retry policy ends.
-
-`backoff` does not send it: it sets the timer of the wait, and
-`backoff-expired` sends it afterwards.
-
-**Why not a timer.** There is nothing to wait for: it has no delay.
+**Checked.** The timer is at 0 exactly when a message can be delivered, in the
+241,121 states explored of 67 scenarios.
 
 **Discarded alternatives.**
 
 - A `deliver` rule with no trigger, enabled whenever there is credit and an
-  available message. It is the most natural one in Maude, but the format does
-  not allow it.
-- Delivering inside each rule that makes a delivery possible. All the rules
-  above would repeat the delivery, and each one would be split in two,
-  depending on whether there is something to deliver.
+  available message. It is the most natural one in Maude, but the format of the
+  timed P transformation does not allow it.
+- Delivering inside each rule that makes a delivery possible. `open-stream` can
+  give credit for several messages at once, and almost every rule of the
+  subscription would be split in two.
 
-### 1.3. The end of a lease needs no message
+### 1.2. `handling(D)`
+
+There is one for each message that is running, because a client has several
+threads. When a client is closed (`close`) these timers stay: Python waits for the
+running handlers. When it is killed (`kill`) they are deleted.
+
+### 1.3. The end of a lease
 
 A lease ends for one of two reasons: a NACK (`nack`), or its time is over. Then
 one of three things happens to the message: it waits for its backoff
@@ -81,66 +74,34 @@ one of three things happens to the message: it waits for its backoff
 letter topic (`forward`). `nack` sets the timer of the lease to 0, and the three
 outcomes are triggered by that timer, so that no outcome is written twice.
 
-**Before.** There was one more message to itself, `leaseOver`, that both reasons
-sent (the rules `nack` and `deadline`), and `already-over` ignored it if it came
-late. Without it there is one rule less, the verdicts are the same in all the
-checks that finish, and the reduction is still coherent in all the scenarios.
-
 **What it needs.** An extension must not come after a NACK of the same delivery
 in the same instant: see H4 in `coherence_notes.md`.
 
-### 1.4. `done`: the handler has finished
+### 1.4. The process has one timer at a time
 
-It is sent when a message takes a thread, because one was free (`run`) or
-because it was the next one in the queue (`done-next`). Its boolean says whether
-the handler is called, since its delay depends on it: a message that is filtered
-or that cannot be decoded takes much less.
-
-**Why not a timer.** The duration of a handler varies. Besides, a rule sets one
-timer at most, and `run` already sets that of the maximum lease time.
-
-**Consequence.** A message on its way cannot be cancelled. If the process is
-killed while the handler runs, `done` still arrives, and `done-late` ignores it.
-
-### 1.5. `started`: the process has started again
-
-It is sent when the process goes down, if it can still be started. It stands for
-whoever starts it again, which is not in the model. In a scenario where the
-worker is not running at the beginning, it is one of the initial messages.
-
-**Why not a timer.** The time that it takes varies. The timer of the process,
-the grace period, is a fixed limit.
-
-### 1.6. `renew`: it is time to extend the leases again
-
-See section 5.
-
-**Why not a timer.** Google's client chooses each wait at random.
-
-### 1.7. `connected`: there is connection
-
-Relé opens a connection to port 80 of a server before it opens each client. If
-it works, `connected` arrives, and the next client opens. If it fails, what
-arrives is `offline`, which a scenario sends.
-
-**Why not a timer.** The time that the check takes varies.
-
-### 1.8. Consequence of the six
-
-None of them is sent through Pub/Sub, so they should not be expected as messages
-in the traces of the real system. A new call to Pub/Sub, the end of a handler
-and the start of the process are real events, and so is the end of a lease,
-inside Pub/Sub. `more` is not an event: it comes only from the format.
+`grace`, `checkingNet`, `looking` or `restarting`, depending on its state.
 
 ## 2. A hierarchy of abstractions
 
 **Decision.** The model is as faithful as possible, and nothing is added to it
 only to make the reduction smaller. The levels are:
 
-1. **The faithful model.** Its reduction turns a rule into an equation only if
+1. **The faithful model.** A subscription delivers in any order. Its reduction turns a rule into an equation only if
    the rule, as it is, is coherent with all the others. This is the one in use.
-2. **With `fixed`**, only if level 1 is not enough. It is an improvement written
-   down for later; it is not implemented.
+2. **With less detail**, only if level 1 is not enough. There are two candidates
+   written down for later, and none is in the model: `fixed`, and extending the
+   leases only while the client holds messages (section 5).
+
+**A restriction, not a level.** With the modules `-AT-ONCE`, a message comes to all
+its subscriptions at once (section 8). That takes runs away, while an abstraction
+adds them, so what can be transferred is the opposite:
+
+| Property | From the faithful model to `-AT-ONCE` | From `-AT-ONCE` to the faithful model |
+|---|---|---|
+| True in every run | Yes | **No** |
+| False, with a counterexample | No | Yes |
+
+It is only good for finding errors faster.
 
 **What `fixed` was.** An attribute of the topic, set in each scenario: no
 subscription will be attached to this topic. If a message and a new subscription
@@ -161,9 +122,9 @@ the same.
 
 ## 3. One rule to deliver a message
 
-**Decision.** `deliver` gives the oldest available message to any client that
-accepts it. With several of them, the rule applies once for each one, and all
-the choices are explored.
+**Decision.** `deliver` gives any available message to any client that accepts one
+more. The rule applies once for each message and client, and all the choices are
+explored.
 
 **Why.** Before, there were two rules with the same result: `deliver`, if only
 one client could get the message, and `deliver-choice`, if there were several.
@@ -179,8 +140,9 @@ only to start it. A scenario can choose the time of the first publication with
 ## 5. The extensions of the leases, one by one
 
 **Decision.** The client extends the lease of a delivery as soon as it gets it.
-From then on, `renew` arrives now and then, and the client extends the leases of
-all that it holds in one call. Each extension sets the timer of the lease.
+Besides, from when it opens until it is closed, its timer `renewing` ends now and
+then, and the client extends the leases of all that it holds in one call. Each
+extension sets the timer of the lease.
 
 **Before.** One `extend` stood for all the extensions of a lease: its timer went
 to `inf` until the client stopped, and if that message was lost there was no
@@ -209,11 +171,20 @@ extension that is lost, except the first one, leads to a duplicate. With the
 modules `-RENEW` it is 10 % or 90 %, and then the message can also be saved, as
 in the real system. A wait of 10 ms would give a step every 10 ms.
 
-**It starts with the first delivery.** Google's client also looks for something
-to extend when it holds nothing. In the model it stops then, and it starts again
-with the next delivery. It is the same: the first wait can be any part of a
-wait. `leaser` keeps the delivery that started it, so that a `renew` of a client
-that has been closed in the meantime is ignored.
+**It never stops while the client is open,** also if it holds nothing, as the
+thread of Google's client. Then nothing is sent. Before, it started with the first
+delivery and stopped when nothing was held.
+
+**What it costs.** The model goes through all those instants. In the worst check,
+with the minimum and maximum delays, there are 336 times more states. With the
+timer running only while the client holds messages, 75 of the 80 checks end
+instead of 73, and there are never more states. It is not what the real client
+does, so it is only a candidate for a level of abstraction (section 2).
+
+**Two extensions at once.** A delivery can come in the same instant as `renewing`
+ends. Its first extension and the common one can be for different times, and the
+last one that comes to the subscription counts. Both orders are possible, so
+`extend` is always a rule (`twoSlow` in `coincidences.maude`).
 
 ## 6. The connection is checked before opening each client
 
@@ -222,9 +193,14 @@ one by one, and before each one it checks its connection. If a check fails, or
 SIGTERM comes, the clients that are open finish or close, and the others never
 open. With no client open the process ends at once.
 
+`no-connection-opening` and `stop-opening` are for the middle of it: some clients
+are open, `CL OS`, and at least one is not. Their pattern says so,
+`waitingFor : X OS'`, although in `checking` there is always one left to open.
+
 **What Relé does** (run). The same. An
 exception that escapes from the first client while the others open is not seen
-until all of them are open: `failed` keeps it.
+until all of them are open: `failed` keeps it. Then the process looks at its
+clients at once (section 18).
 
 In `starting` Relé does not make this check, so `offline` is ignored there.
 
@@ -254,12 +230,34 @@ section 11.
 a retry policy, even if the subscription already has the same one, because Relé
 calls Pub/Sub anyway. `update-nothing` is only for a worker without it.
 
-## 8. Planned: the order of delivery
+## 8. The order of delivery
 
-A subscription delivers in order of arrival. Pub/Sub does not promise any order
-without ordering keys. It has to be changed **before comparing the traces** of
-the model with those of the real system: otherwise a correct trace of the real
-system, with two messages in another order, would not be one of the model.
+**Decision.** There is none, as in Pub/Sub without ordering keys. Two things make
+it possible:
+
+- `deliver` takes any available message, not the oldest one.
+- Each message takes 0 or 600 ms from the topic to each subscription
+  (`fanoutDelay`), so a message can come before another one that was published
+  earlier.
+
+**Before.** A subscription delivered in order of arrival, and a message came to it
+at once. A correct trace of the real system, with two messages in another order,
+was not one of the model.
+
+**What Google Cloud does** (run, one day). Of 40 messages published one after
+another, 27 came after a later one; one every 50 ms, 19 of 40; one every second,
+none. The longest delay was 637 ms.
+
+**Why both.** The first change alone gives no disorder when there is credit: each
+message is delivered as soon as it comes. The delay could be from the subscription
+to the client instead, but then it would use up the lease, and the message
+could be delivered to a process that is not there any more.
+
+**Consequences.** Three properties are false now, also with the shortest delays,
+and all because a message can come 600 ms later: "c" is handled within 200 ms in
+`init`, "c" is handled within 180 ms in `limited(1000, 0)`, and in `poisonOther(0)`
+"a" ends up acknowledged (it can come when the process has already ended). With
+`-AT-ONCE` they are true.
 
 ## 9. The delivery count of a dead letter topic
 
@@ -295,10 +293,15 @@ to 60 s later than the real one.
 times). With 3 s in total and a
 wait of 2 s, it calls at 0.0 and 2.0 s and gives up at 2.0 s.
 
-`nextCall` carries the waits that are allowed, and the network takes one of them.
+`call-timeout` chooses one of the waits that are allowed, and sets `nextCall`.
 In the library, a wait that ends exactly at the limit is allowed. Here it is not:
 ten calls of 60 s are exactly 600 s in the model, but in a real system they take
 a little longer.
+
+**A late answer to publish.** Google's client ignores the answer to a call whose
+60 s are over, and repeats the call (run, 10 of 10 with the answer during the wait
+or during the second call). So `accepted` and `refused` are only for the call in
+course (`answersCall`).
 
 ## 11. Creating a topic and a subscription, call by call
 
@@ -379,12 +382,108 @@ compared with Relé and with the documentation of Google:
 - **A stream does not close by itself.** Pub/Sub may close it, and Google's client
   opens it again.
 - **Only some messages can be lost:** ACKs, extensions, calls to publish and their
-  answers. Not a NACK, a delivery, a credit or the calls when a worker starts.
+  answers. Not a NACK, a delivery or the calls when a worker starts.
 - **Two calls in one.** Relé tries to create a subscription and then updates it.
   In the model, `update` is part of the first one.
 - **Other signals and hooks.** Relé also stops with SIGINT and SIGTSTP, and it has
   hooks when a worker starts and stops.
-- **The credit after `max_lease_duration`.** It comes back in the model. Google
-  only speaks of ACKs and NACKs.
+- **An ACK that gets no answer.** In the model it is only lost. Google's client
+  waits for the answer for up to 60 s, and in the meantime it sends no other ACK.
+- **A lease that is never extended.** With the stream still open, it ends much
+  later in Google Cloud, or not in 10 minutes. It makes no difference: Google's
+  client asks for an extension as soon as it gets a message, and if that one is
+  lost there is another one before the 60 s of the ack deadline.
+- **Google Cloud takes a little longer** to deliver again: 0.43 to 0.5 s after a
+  NACK, and 0.6 to 1 s after the end of a lease (5.8 s once). In the model it
+  takes 0 s, plus the backoff.
 - **The time of the signals.** `offline` and `setupFailed` come when the scenario
   says; Relé checks its connection every 50 s.
+
+## 15. The wait of a retry policy
+
+**Decision.** The wait is the minimum backoff or the maximum one, and both are
+explored. There is no formula.
+
+**Before.** It was twice the previous one, from the minimum to the maximum.
+
+**What Google Cloud does** (run, one day, with three policies). The wait grows about
+1.25 times for each rejection, and it varies between 0.7 and 1.2 times that value.
+Google does not document it: it only says that the wait grows between the minimum
+and the maximum, and that it is approximate.
+
+**Why not the formula.** It could change at any time. Besides, the count of
+deliveries would have to reach 21 instead of 8 to tell the waits apart. The two
+bounds are how the other delays are treated too.
+
+**A consequence.** The count of deliveries has no effect without a dead letter
+topic, so `finiteBackoff` is not needed any more.
+
+## 16. When a client can get one more message
+
+**Decision.** The subscription gives the credit back by itself, when the lease of a
+message is over or the message leaves the backlog (`giveBack`). For that,
+`leased(CL)` says which client has the message. When a stream is closed, its leases
+go on as `leased(noClient)`, so that their credit does not go to a new stream of
+the same client.
+
+**Before.** The client sent a message `credit` when it finished with a message or
+dropped it. There is no such message in Pub/Sub. After `max_lease_duration`, or if
+the ACK was lost, the credit came back too early.
+
+**What Google Cloud does** (run). With one credit, the next message comes after the
+ACK, after the NACK, or when the lease ends: 10.7 s after an extension of 10 s.
+
+**Consequences.** The rules `credit` and `late-credit` are not needed any more. No
+verdict changes.
+
+## 17. The format of the timed P transformation
+
+The model follows the input format of the timed P transformation (Meseguer and
+Ölveczky, WRLA 2026), where a rule is triggered only by the arrival of a message
+or by the expiry of a timer. That much holds for all the rules. Three things do not
+fit the format as it is in the paper:
+
+| What | In the paper | In the model |
+|---|---|---|
+| Timers set to 0 | Only if a message triggers the rule and the rule sends nothing | Also in rules triggered by a timer (`deliver`, `backoff`, `no-backoff`, `forward`, `backoff-expired`, `not-retained`, and `call-timeout` if the wait is 0) |
+| Timers that a rule sets | One at most | Two in `send` (the call and the total time) and `run` (`max_lease_duration` and the handler); sometimes two, with that of the next delivery, in `arrives-retained`, `backoff` and `deliver` |
+| Durations with a distribution | The delays of the messages | Those of handlers, restarts, extensions and the check of the connection are values of timers |
+
+**Decision.** Faithfulness to the real system goes first. When it is not
+compatible with the format of the paper, the transformation is extended and not the
+model changed. For LTL model checking none of the three matters.
+
+**Before.** Sending messages to itself (section 1) avoided most of them, but it
+added to the model messages that do not exist.
+
+## 18. What comes from a process that has ended
+
+**Decision.**
+
+- **Answers of Pub/Sub.** Each start of the process opens a connection, with a
+  number, and Pub/Sub answers through it: `client(0) via 1`. The process only
+  listens to its own (`connection`). If it ends with a call in course, the number
+  goes to `closed`, and the answer is lost when it comes (`late-answer`). What the
+  call has created in Pub/Sub stays.
+- **Exceptions.** `escaped` comes at once, and what takes time is that the process
+  looks at its clients: the timer `looking`, 0 or 1 s. If the process ends before,
+  the timer is deleted, and nobody sees the exception.
+
+**Before.** An answer could come to the next process. If creating a subscription
+took longer than starting again, time could stop. And an exception of a process
+could end the next one, if it started in less than 1 s.
+
+**What Relé does** (read in `worker.py`; the second part, also run). `_wait_forever`
+looks at its clients in order, once a second, and ends with the first one that has
+failed (`firstOf`). It looks for the first time as soon as all are open.
+
+**Numbers.** `firstFree` takes the smallest one that is not in `closed`, so that
+there are finitely many states also with unlimited restarts.
+
+**Two rules for one failure.** `setupFailed` can come from the system, when there is
+no connection (`setup-failed`), or from a client, when something exists already
+(`setup-conflict`). Only in the first case is a call still in course.
+
+**Checked.** With creations of up to 20 s and restarts from 100 ms, time never stops
+and no process ends because of the exception of another. With the usual delays no
+verdict changes.
