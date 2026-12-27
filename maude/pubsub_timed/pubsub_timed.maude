@@ -667,6 +667,10 @@ omod TIMED-SYNTAX is
  op noDeadLetter : -> DeadLetter [ctor] .
  op deadLetter : Oid Nat Nat -> DeadLetter [ctor] .
 
+ *** To move a message to a dead letter topic is to publish it there, and it
+ *** gets a new messageId. A subscription moves each message once at most
+ op moved : MsgId Oid -> MsgId [ctor] .
+
  *** Delivered to a client
  op leased : Oid -> Phase [ctor] .
  op noClient : -> Oid [ctor] .
@@ -689,6 +693,8 @@ omod TIMED-SYNTAX is
  var  V : Value .
  var  A : JSON .
  var  M : Msg .
+
+ eq nameOf(moved(I, S)) = nameOf(I) .
 
  *** Messages that the network can lose
  eq canBeLost(to S from X : ack(D), LK) = acks among LK .
@@ -730,10 +736,11 @@ omod TIMED-SYNTAX is
  op topicOf : DeadLetter -> Oid .
  eq topicOf(deadLetter(TN, J, K)) = TN .
 
- *** The attributes that Pub/Sub adds: source subscription and deliveries
+ *** A new messageId, and the attributes that Pub/Sub adds: source subscription
+ *** and deliveries
  op forwarded : PubMsg Oid Nat -> PubMsg .
  eq forwarded(m(I, V, A), subscription(J), N)
-  = m(I, V,
+  = m(moved(I, subscription(J)), V,
       add(add(A, "CloudPubSubDeadLetterSourceSubscription", v("subscription-" + string(J, 10))),
           "CloudPubSubDeadLetterSourceDeliveryCount", v(string(N, 10)))) .
 
@@ -750,7 +757,8 @@ omod TIMED-SYNTAX is
 
  *** The stream of X is closed: its leases go on, without a credit
  op withoutStream : Oid Backlog -> Backlog .
- eq withoutStream(X, B [PM, leased(X), N] B') = withoutStream(X, B [PM, leased(noClient), N] B') .
+ ceq withoutStream(X, B [PM, leased(X), N] B') = withoutStream(X, B [PM, leased(noClient), N] B')
+  if X =/= noClient .
  eq withoutStream(X, B) = B [owise] .
 
  op anyCredit : Streams -> Bool .

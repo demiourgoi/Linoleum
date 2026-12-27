@@ -227,7 +227,22 @@ omod TIMED-TEST is
           settings(inherit, noFilter, never, noMiddleware))
       proc(0, client(0) client(4), up, 0) netw(0, nothing) } .
 
- *** The same without a dead letter topic, with a retention of TI ms
+ *** "b" goes to two subscriptions with the same dead letter topic, and both
+ *** move it there after 5 deliveries. subscription(2) gets two messages, with
+ *** different messageIds
+ op sharedDeadLetter : -> System .
+ eq sharedDeadLetter
+  = { publ(0, pub(topic(0), b, 50)) top(0, subscription(0) subscription(1)) top(3, subscription(2))
+      sub(0, open(0), noFilter, noRetryPolicy, deadLetter(topic(3), 5, 5), inf)
+      sub(1, open(1), noFilter, noRetryPolicy, deadLetter(topic(3), 5, 5), inf)
+      sub(2, open(4), noFilter, noRetryPolicy, noDeadLetter, inf)
+      cli(0, 0, 0, config0, 0, 2, set0(nackOn(unrecoverable)))
+      cli(1, 1, 0, config0, 0, 2, set0(nackOn(unrecoverable)))
+      cli(4, 2, 0, config(topic(3), noFilter, noRetryPolicy), 0, 1,
+          settings(inherit, noFilter, never, noMiddleware))
+      proc(0, client(0) client(1) client(4), up, 0) netw(0, nothing) } .
+
+ *** deadLetters without a dead letter topic, with a retention of TI ms
  op onlyRetention : TimeInf RetryPolicy -> System .
  eq onlyRetention(TI, RP)
   = { publ(0, pub(topic(0), b, 50)) top(0, subscription(0))

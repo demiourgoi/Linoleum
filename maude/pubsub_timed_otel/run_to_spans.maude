@@ -160,6 +160,7 @@ omod RUN-TO-SPANS is
  op text : Oid -> String .
  eq text(QI) = string(QI) .
  eq text(copy(QI, P)) = string(QI) + "#" + string(P, 10) .
+ eq text(moved(I, S)) = text(I) + "@" + text(S) .
  eq text(subscription(N)) = "subscription(" + string(N, 10) + ")" .
 endom
 

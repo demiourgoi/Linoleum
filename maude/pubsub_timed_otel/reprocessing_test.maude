@@ -1,6 +1,6 @@
 *** The same property without spans, and compared with the monitor.
 ***
-*** For each of the 12 cases of run_to_spans_test.maude:
+*** For each of the 12 cases of run_to_spans_test.maude, and one more:
 ***  - compare: the same run, with the monitor on its spans and with its states;
 ***  - modelCheck: all the runs of the scenario, only with the states.
 load reprocessing.maude
@@ -65,6 +65,14 @@ red modelCheck(poisonSame(0), neverTwice('p, subscription(0))) .
 *** Expected: spans: undecided states: false; true
 red compare(middlewares(smallPubs, hookRaises(postSuccess), noMiddleware, 0), <> processDown, 'a, subscription(0)) .
 red modelCheck(middlewares(smallPubs, hookRaises(postSuccess), noMiddleware, 0), neverTwice('a, subscription(0))) .
+
+*** 8. Two subscriptions with the same dead letter topic. Its subscription gets
+*** the message from each of them, with two messageIds
+*** Expected: spans: undecided states: false; true; and the same for the other
+red compare(sharedDeadLetter, <> [] deadLetterHandled, moved('b, subscription(0)), subscription(2)) .
+red modelCheck(sharedDeadLetter, neverTwice(moved('b, subscription(0)), subscription(2))) .
+red compare(sharedDeadLetter, <> [] deadLetterHandled, moved('b, subscription(1)), subscription(2)) .
+red modelCheck(sharedDeadLetter, neverTwice(moved('b, subscription(1)), subscription(2))) .
 
 *** One run is not all of them: this one of the first case has no duplicate, and
 *** the monitor cannot say that the scenario has none
