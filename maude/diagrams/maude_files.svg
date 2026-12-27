@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1960 1296" width="1960" height="1296" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1960 1398" width="1960" height="1398" font-family="Helvetica, Arial, sans-serif">
 <title>Maude files of the folder maude/ and what each one loads</title>
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#374151"/></marker></defs>
-<rect width="1960" height="1296" fill="#ffffff"/>
+<rect width="1960" height="1398" fill="#ffffff"/>
 <text x="24" y="42" font-size="24" font-weight="700" fill="#111827">Maude files in the folder maude/</text>
 <text x="24" y="66" font-size="14.5" fill="#4b5563">What each file has, and which files it loads</text>
 <rect x="24" y="114" width="344" height="538" rx="10" fill="#f6f7f9" stroke="#b8bec8" stroke-width="1.2"/>
@@ -19,7 +19,7 @@
 <rect x="410" y="514" width="344" height="346" rx="10" fill="#f6f7f9" stroke="#b8bec8" stroke-width="1.2"/>
 <text x="426" y="540" font-size="17" font-weight="700" fill="#1f2937">pubsub_timed_checks/</text>
 <text x="426" y="559" font-size="13" fill="#4b5563">Checks on the rules of the timed model</text>
-<rect x="1182" y="498" width="344" height="428" rx="10" fill="#f6f7f9" stroke="#b8bec8" stroke-width="1.2"/>
+<rect x="1182" y="498" width="344" height="622" rx="10" fill="#f6f7f9" stroke="#b8bec8" stroke-width="1.2"/>
 <text x="1198" y="524" font-size="17" font-weight="700" fill="#1f2937">pubsub_timed_otel/</text>
 <text x="1198" y="543" font-size="13" fill="#4b5563">From runs to OpenTelemetry spans</text>
 <rect x="1568" y="498" width="348" height="518" rx="10" fill="#f6f7f9" stroke="#b8bec8" stroke-width="1.2"/>
@@ -96,7 +96,7 @@
 <rect x="1206" y="558" width="296" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
 <text x="1216" y="579" font-size="14.5" font-weight="700" fill="#111827">run_to_spans.maude</text>
 <text x="1216" y="597" font-size="12.8" fill="#374151">From a run to the spans of Linoleum,</text>
-<text x="1216" y="613" font-size="12.8" fill="#374151">and the property on them</text>
+<text x="1216" y="613" font-size="12.8" fill="#374151">with their times, and a property</text>
 <rect x="1206" y="654" width="296" height="66" rx="5" fill="#fbe6cf" stroke="#c4751d" stroke-width="1.5"/>
 <text x="1216" y="675" font-size="14.5" font-weight="700" fill="#111827">run_to_spans_test.maude</text>
 <text x="1216" y="693" font-size="12.8" fill="#374151">Runs, their spans and the verdicts</text>
@@ -107,6 +107,12 @@
 <rect x="1206" y="846" width="296" height="66" rx="5" fill="#fbe6cf" stroke="#c4751d" stroke-width="1.5"/>
 <text x="1216" y="867" font-size="14.5" font-weight="700" fill="#111827">reprocessing_test.maude</text>
 <text x="1216" y="885" font-size="12.8" fill="#374151">Both ways, on the same runs</text>
+<rect x="1206" y="942" width="296" height="66" rx="5" fill="#dff1df" stroke="#3c8a4a" stroke-width="1.5"/>
+<text x="1216" y="963" font-size="14.5" font-weight="700" fill="#111827">deadlines.maude</text>
+<text x="1216" y="981" font-size="12.8" fill="#374151">Properties with a deadline on the spans</text>
+<rect x="1206" y="1038" width="296" height="66" rx="5" fill="#fbe6cf" stroke="#c4751d" stroke-width="1.5"/>
+<text x="1216" y="1059" font-size="14.5" font-weight="700" fill="#111827">deadlines_test.maude</text>
+<text x="1216" y="1077" font-size="12.8" fill="#374151">Runs that meet a deadline, or not</text>
 <rect x="1592" y="558" width="296" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
 <text x="1602" y="579" font-size="14.5" font-weight="700" fill="#111827">trace.maude</text>
 <text x="1602" y="597" font-size="12.8" fill="#374151">Spans and events of OpenTelemetry</text>
@@ -146,60 +152,63 @@
 <path d="M1354.0 654 L1354.0 624" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M1354.0 846 L1354.0 816" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M1206 783.0 L1194 783.0 L1194 608 L1206 608" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1354.0 1038 L1354.0 1008" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1206 975.0 L1194 975.0 L1194 608 L1206 608" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1502 975 L1547 975 L1547 879 L1592 879" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M1888 783.0 L1901 783.0 L1901 591.0 L1888 591.0" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M1888 783.0 L1901 783.0 L1901 687.0 L1888 687.0" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M1888 975.0 L1901 975.0 L1901 591.0 L1888 591.0" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M1888 975.0 L1901 975.0 L1901 687.0 L1888 687.0" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M1740.0 942 L1740.0 912" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<rect x="24" y="1040" width="1912" height="232" rx="10" fill="#f6f7f9" stroke="#b8bec8" stroke-width="1.2"/>
-<text x="40" y="1066" font-size="17" font-weight="700" fill="#1f2937">luego/</text>
-<text x="424" y="1066" font-size="13" fill="#4b5563">Another system: clients that send tasks to a queue with workers</text>
-<rect x="282" y="1084" width="234" height="66" rx="5" fill="#fbe6cf" stroke="#c4751d" stroke-width="1.5"/>
-<text x="292" y="1105" font-size="14.5" font-weight="700" fill="#111827">fixed.maude</text>
-<text x="292" y="1123" font-size="12.8" fill="#374151">Loads the model with fixed times</text>
-<text x="292" y="1139" font-size="12.8" fill="#374151">and analysis.maude</text>
-<rect x="1218" y="1084" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
-<text x="1228" y="1105" font-size="14.5" font-weight="700" fill="#111827">random.maude</text>
-<text x="1228" y="1123" font-size="12.8" fill="#374151">Loads the model with random</text>
-<text x="1228" y="1139" font-size="12.8" fill="#374151">times</text>
-<rect x="48" y="1184" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
-<text x="58" y="1205" font-size="14.5" font-weight="700" fill="#111827">clock_fixed.maude</text>
-<text x="58" y="1223" font-size="12.8" fill="#374151">Clock</text>
-<rect x="282" y="1184" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
-<text x="292" y="1205" font-size="14.5" font-weight="700" fill="#111827">semantics_fixed.maude</text>
-<text x="292" y="1223" font-size="12.8" fill="#374151">Rules with fixed times</text>
-<rect x="516" y="1184" width="214" height="66" rx="5" fill="#fbe6cf" stroke="#c4751d" stroke-width="1.5"/>
-<text x="526" y="1205" font-size="14.5" font-weight="700" fill="#111827">analysis.maude</text>
-<text x="526" y="1223" font-size="12.8" fill="#374151">LTL property, and the</text>
-<text x="526" y="1239" font-size="12.8" fill="#374151">command that checks it</text>
-<rect x="750" y="1184" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
-<text x="760" y="1205" font-size="14.5" font-weight="700" fill="#111827">syntax.maude</text>
-<text x="760" y="1223" font-size="12.8" fill="#374151">Clients, workers, queue,</text>
-<text x="760" y="1239" font-size="12.8" fill="#374151">database</text>
-<rect x="984" y="1184" width="214" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<text x="994" y="1205" font-size="14.5" font-weight="700" fill="#111827">id_handling.maude</text>
-<text x="994" y="1223" font-size="12.8" fill="#374151">Ids and JSON of the spans</text>
-<rect x="1218" y="1184" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
-<text x="1228" y="1205" font-size="14.5" font-weight="700" fill="#111827">semantics_random.maude</text>
-<text x="1228" y="1223" font-size="12.8" fill="#374151">Rules with random times</text>
-<rect x="1452" y="1184" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
-<text x="1462" y="1205" font-size="14.5" font-weight="700" fill="#111827">clock_random.maude</text>
-<text x="1462" y="1223" font-size="12.8" fill="#374151">Clock with a random seed</text>
-<rect x="1686" y="1184" width="214" height="66" rx="5" fill="#fbe6cf" stroke="#c4751d" stroke-width="1.5"/>
-<text x="1696" y="1205" font-size="14.5" font-weight="700" fill="#111827">io.maude</text>
-<text x="1696" y="1223" font-size="12.8" fill="#374151">Command line; not loaded</text>
-<text x="1696" y="1239" font-size="12.8" fill="#374151">by any file</text>
-<path d="M399.0 1150 L399.0 1172 L155.0 1172 L155.0 1184" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<path d="M399.0 1150 L399.0 1184" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<path d="M399.0 1150 L399.0 1172 L623.0 1172 L623.0 1184" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<path d="M399.0 1150 L399.0 1172 L833.0 1172 L833.0 1184" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<path d="M399.0 1150 L399.0 1172 L1067.0 1172 L1067.0 1184" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<path d="M1325.0 1150 L1325.0 1162 L881.0 1162 L881.0 1184" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<path d="M1325.0 1150 L1325.0 1162 L1115.0 1162 L1115.0 1184" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<path d="M1325.0 1150 L1325.0 1184" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<path d="M1325.0 1150 L1325.0 1162 L1559.0 1162 L1559.0 1184" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<path d="M399.0 1084 L399.0 1026 L382 1026 L382 219 L344 219" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<path d="M1325.0 1084 L1325.0 1026 L382 1026 L382 219 L344 219" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<rect x="24" y="1142" width="1912" height="232" rx="10" fill="#f6f7f9" stroke="#b8bec8" stroke-width="1.2"/>
+<text x="40" y="1168" font-size="17" font-weight="700" fill="#1f2937">luego/</text>
+<text x="424" y="1168" font-size="13" fill="#4b5563">Another system: clients that send tasks to a queue with workers</text>
+<rect x="282" y="1186" width="234" height="66" rx="5" fill="#fbe6cf" stroke="#c4751d" stroke-width="1.5"/>
+<text x="292" y="1207" font-size="14.5" font-weight="700" fill="#111827">fixed.maude</text>
+<text x="292" y="1225" font-size="12.8" fill="#374151">Loads the model with fixed times</text>
+<text x="292" y="1241" font-size="12.8" fill="#374151">and analysis.maude</text>
+<rect x="1218" y="1186" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
+<text x="1228" y="1207" font-size="14.5" font-weight="700" fill="#111827">random.maude</text>
+<text x="1228" y="1225" font-size="12.8" fill="#374151">Loads the model with random</text>
+<text x="1228" y="1241" font-size="12.8" fill="#374151">times</text>
+<rect x="48" y="1286" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
+<text x="58" y="1307" font-size="14.5" font-weight="700" fill="#111827">clock_fixed.maude</text>
+<text x="58" y="1325" font-size="12.8" fill="#374151">Clock</text>
+<rect x="282" y="1286" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
+<text x="292" y="1307" font-size="14.5" font-weight="700" fill="#111827">semantics_fixed.maude</text>
+<text x="292" y="1325" font-size="12.8" fill="#374151">Rules with fixed times</text>
+<rect x="516" y="1286" width="214" height="66" rx="5" fill="#fbe6cf" stroke="#c4751d" stroke-width="1.5"/>
+<text x="526" y="1307" font-size="14.5" font-weight="700" fill="#111827">analysis.maude</text>
+<text x="526" y="1325" font-size="12.8" fill="#374151">LTL property, and the</text>
+<text x="526" y="1341" font-size="12.8" fill="#374151">command that checks it</text>
+<rect x="750" y="1286" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
+<text x="760" y="1307" font-size="14.5" font-weight="700" fill="#111827">syntax.maude</text>
+<text x="760" y="1325" font-size="12.8" fill="#374151">Clients, workers, queue,</text>
+<text x="760" y="1341" font-size="12.8" fill="#374151">database</text>
+<rect x="984" y="1286" width="214" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="994" y="1307" font-size="14.5" font-weight="700" fill="#111827">id_handling.maude</text>
+<text x="994" y="1325" font-size="12.8" fill="#374151">Ids and JSON of the spans</text>
+<rect x="1218" y="1286" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
+<text x="1228" y="1307" font-size="14.5" font-weight="700" fill="#111827">semantics_random.maude</text>
+<text x="1228" y="1325" font-size="12.8" fill="#374151">Rules with random times</text>
+<rect x="1452" y="1286" width="214" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
+<text x="1462" y="1307" font-size="14.5" font-weight="700" fill="#111827">clock_random.maude</text>
+<text x="1462" y="1325" font-size="12.8" fill="#374151">Clock with a random seed</text>
+<rect x="1686" y="1286" width="214" height="66" rx="5" fill="#fbe6cf" stroke="#c4751d" stroke-width="1.5"/>
+<text x="1696" y="1307" font-size="14.5" font-weight="700" fill="#111827">io.maude</text>
+<text x="1696" y="1325" font-size="12.8" fill="#374151">Command line; not loaded</text>
+<text x="1696" y="1341" font-size="12.8" fill="#374151">by any file</text>
+<path d="M399.0 1252 L399.0 1274 L155.0 1274 L155.0 1286" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M399.0 1252 L399.0 1286" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M399.0 1252 L399.0 1274 L623.0 1274 L623.0 1286" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M399.0 1252 L399.0 1274 L833.0 1274 L833.0 1286" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M399.0 1252 L399.0 1274 L1067.0 1274 L1067.0 1286" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1325.0 1252 L1325.0 1264 L881.0 1264 L881.0 1286" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1325.0 1252 L1325.0 1264 L1115.0 1264 L1115.0 1286" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1325.0 1252 L1325.0 1286" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1325.0 1252 L1325.0 1264 L1559.0 1264 L1559.0 1286" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M399.0 1186 L399.0 1128 L382 1128 L382 219 L344 219" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1325.0 1186 L1325.0 1128 L382 1128 L382 219 L344 219" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <rect x="796" y="714" width="344" height="232" rx="10" fill="none" stroke="#b8bec8" stroke-width="1.2"/>
 <text x="812" y="740" font-size="15" font-weight="700" fill="#1f2937">Legend</text>
 <rect x="812" y="756" width="30" height="18" rx="3" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/><text x="854" y="770" font-size="13" fill="#1f2937">System model: objects and rules</text>

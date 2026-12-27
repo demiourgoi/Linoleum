@@ -12,7 +12,13 @@ load ../linoleum/ltl_trace_monitor.maude
 ***    ends the span, with its outcome;
 ***  - if it leaves in another way, the process has ended first. That span never
 ***    ends, so OpenTelemetry would not export it, and here there is none.
-*** The model has no global clock: the spans are in order, with all times at 0.
+*** The model has no global clock, but only the rule tick lets time pass, and by
+*** mte, the time until the next event. Adding that up along the run gives the
+*** time of each change, in ms since its first state. Spans have it in ns:
+***  - startTimeUnixNano, when the delivery enters `running`: a thread of the
+***    worker takes it, not when Pub/Sub sends it or it comes to the client;
+***  - endTimeUnixNano, when it leaves it: the handler and its middlewares have
+***    finished, and the ACK or NACK is on its way.
 
 omod RUN-TO-SPANS is
  inc REDUCED-MIN .
@@ -23,9 +29,9 @@ omod RUN-TO-SPANS is
  sorts Change Changes .
  subsort Change < Changes .
 
- *** Start or end of a delivery in a client, with its outcome
- op begin : Oid Oid Delivery -> Change [ctor] .
- op end : Oid Oid Delivery String -> Change [ctor] .
+ *** Start or end of a delivery in a client, with its outcome and its time (ms)
+ op begin : Oid Oid Delivery Nat -> Change [ctor] .
+ op end : Oid Oid Delivery String Nat -> Change [ctor] .
  op none : -> Changes [ctor] .
  op _;;;_ : Changes Changes -> Changes [ctor assoc id: none] .
 
@@ -37,9 +43,9 @@ omod RUN-TO-SPANS is
  vars TL TL' : TransitionList .
  vars AS AS' : AttributeSet .
  vars C C' : Configuration .
+ vars K N J K' B E : Nat .
  vars CH CH' : Changes .
  vars R R' : RuleName .
- vars K N J K' : Nat .
  var  SE : Settings .
  var  D : Delivery .
  vars T T' : State .
@@ -53,16 +59,24 @@ omod RUN-TO-SPANS is
  var  H : Change .
  var  I : MsgId .
  var  P : NzNat .
- var  E : Bool .
+ var  FI : Bool .
  var  QI : Qid .
  var  L : Log .
 
  *** The changes of a run
  op changes : ModelCheckResult -> Changes .
- op changes : TransitionList -> Changes .
- eq changes(counterexample(TL, TL')) = changes(TL TL') .
- eq changes({T, R} {T', R'} TL) = step(T, R, T') ;;; changes({T', R'} TL) .
- eq changes(TL) = none [owise] .
+ eq changes(counterexample(TL, TL')) = changes(TL TL', 0) .
+
+ *** The first state of the list is at the ms N
+ op changes : TransitionList Nat -> Changes .
+ eq changes({T, R} {T', R'} TL, N)
+  = step(T, R, T', N + elapsed(T, R)) ;;; changes({T', R'} TL, N + elapsed(T, R)) .
+ eq changes(TL, N) = none [owise] .
+
+ *** How long a step takes: only tick takes time, and it is mte
+ op elapsed : State RuleName -> Nat .
+ ceq elapsed({C}, 'tick) = N if N := mte(C) .
+ eq elapsed(T, R) = 0 [owise] .
 
  op isDone : RuleName -> Bool .
  eq isDone('done) = true .
@@ -70,30 +84,31 @@ omod RUN-TO-SPANS is
  eq isDone('done-last) = true .
  eq isDone(R) = false [owise] .
 
- *** The changes of a step, client by client: first what ends
- op step : State RuleName State -> Changes .
+ *** The changes of a step that ends at the ms N, client by client: first what
+ *** ends
+ op step : State RuleName State Nat -> Changes .
  eq step({< X : Client | subscription : S, running : RU, errors : K, settings : SE, AS > C}, R,
-         {< X : Client | running : RU', errors : K', AS' > C'})
-  = (if isDone(R) then ends(X, S, minus(RU, RU'), if K' < K then "failed" else outcome(SE, RU, RU') fi)
+         {< X : Client | running : RU', errors : K', AS' > C'}, N)
+  = (if isDone(R) then ends(X, S, minus(RU, RU'), if K' < K then "failed" else outcome(SE, RU, RU') fi, N)
      else none fi)
-    ;;; begins(X, S, minus(RU', RU)) ;;; step({C}, R, {C'}) .
- eq step(T, R, T') = none [owise] .
+    ;;; begins(X, S, minus(RU', RU), N) ;;; step({C}, R, {C'}, N) .
+ eq step(T, R, T', N) = none [owise] .
 
  op minus : Deliveries Deliveries -> Deliveries .
  eq minus(D & DS, D & DS') = minus(DS, DS') .
  eq minus(DS, DS') = DS [owise] .
 
- ops begins : Oid Oid Deliveries -> Changes .
- eq begins(X, S, nobody) = none .
- eq begins(X, S, D & DS) = begin(X, S, D) ;;; begins(X, S, DS) .
+ op begins : Oid Oid Deliveries Nat -> Changes .
+ eq begins(X, S, nobody, N) = none .
+ eq begins(X, S, D & DS, N) = begin(X, S, D, N) ;;; begins(X, S, DS, N) .
 
- op ends : Oid Oid Deliveries String -> Changes .
- eq ends(X, S, nobody, O) = none .
- eq ends(X, S, D, O) = end(X, S, D, O) .
+ op ends : Oid Oid Deliveries String Nat -> Changes .
+ eq ends(X, S, nobody, O, N) = none .
+ eq ends(X, S, D, O, N) = end(X, S, D, O, N) .
 
  *** Without a transient exception, the outcome depends only on the message
  op outcome : Settings Deliveries Deliveries -> String .
- ceq outcome(SE, RU, RU') = name(L) if D := minus(RU, RU') /\ result(L, RE, E, N) := results(msgOf(D), SE, 0) .
+ ceq outcome(SE, RU, RU') = name(L) if D := minus(RU, RU') /\ result(L, RE, FI, N) := results(msgOf(D), SE, 0) .
  eq outcome(SE, RU, RU') = "" [owise] .
 
  op name : Log -> String .
@@ -110,32 +125,36 @@ omod RUN-TO-SPANS is
 
  op spansOf : Oid MsgId Oid Changes Nat -> Trace .
  eq spansOf(M, I, S, none, J) = mt .
- ceq spansOf(M, I, S, begin(X, S, d(m(I, V, A), N)) ;;; CH, J)
+ ceq spansOf(M, I, S, begin(X, S, d(m(I, V, A), N), B) ;;; CH, J)
    = spanStart(M, Sp) ;; spansOf(M, I, S, close(X, d(m(I, V, A), N), CH, Sp), s J)
-  if O := outcomeIn(X, d(m(I, V, A), N), CH) /\ O =/= "" /\ Sp := process(I, S, N, O, J) .
+  if end(X, S, D, O, E) := endIn(X, d(m(I, V, A), N), CH) /\ O =/= "" /\ Sp := process(I, S, N, O, J, B, E) .
  eq spansOf(M, I, S, closing(Sp) ;;; CH, J) = spanEnd(M, Sp) ;; spansOf(M, I, S, CH, J) .
  eq spansOf(M, I, S, H ;;; CH, J) = spansOf(M, I, S, CH, J) [owise] .
 
- *** The outcome of the next end; "" if the delivery does not end
- op outcomeIn : Oid Delivery Changes -> String .
- eq outcomeIn(X, D, none) = "" .
- eq outcomeIn(X, D, begin(X, S, D) ;;; CH) = "" .
- eq outcomeIn(X, D, end(X, S, D, O) ;;; CH) = O .
- eq outcomeIn(X, D, H ;;; CH) = outcomeIn(X, D, CH) [owise] .
+ *** The next end of the delivery; none if it does not end
+ op endIn : Oid Delivery Changes -> Changes .
+ eq endIn(X, D, none) = none .
+ eq endIn(X, D, begin(X, S, D, N) ;;; CH) = none .
+ eq endIn(X, D, end(X, S, D, O, N) ;;; CH) = end(X, S, D, O, N) .
+ eq endIn(X, D, H ;;; CH) = endIn(X, D, CH) [owise] .
 
  op close : Oid Delivery Changes Object -> Changes .
- eq close(X, D, end(X, S, D, O) ;;; CH, Sp) = closing(Sp) ;;; CH .
+ eq close(X, D, end(X, S, D, O, N) ;;; CH, Sp) = closing(Sp) ;;; CH .
  eq close(X, D, H ;;; CH, Sp) = H ;;; close(X, D, CH, Sp) [owise] .
 
- op process : MsgId Oid Nat String Nat -> Object .
- eq process(I, S, N, O, J)
+ *** Its span, from the ms B to the ms E
+ op process : MsgId Oid Nat String Nat Nat Nat -> Object .
+ eq process(I, S, N, O, J, B, E)
   = < span(string(J, 10)) : Span | traceId : text(I), spanId : string(J, 10), parentSpanId : "",
-      name : "process", startTimeUnixNano : 0, endTimeUnixNano : 0,
+      name : "process", startTimeUnixNano : nanos(B), endTimeUnixNano : nanos(E),
       attributes : ["messaging.message.id", text(I)]
                    ["messaging.destination.subscription.name", text(S)]
                    ["gcp.pubsub.message.delivery_attempt", string(N, 10)]
                    ["rele.outcome", O],
       events : noEvents > .
+
+ op nanos : Nat -> Nat .
+ eq nanos(N) = N * 1000000 .
 
  op text : MsgId -> String .
  op text : Oid -> String .

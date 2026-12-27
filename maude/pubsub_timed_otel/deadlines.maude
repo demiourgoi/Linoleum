@@ -1,0 +1,27 @@
+*** Properties with a deadline on the spans of the timed model, with the timed
+*** monitor. Times are in ns, as in the spans.
+load run_to_spans.maude
+load ../linoleum/ltl_timed_trace_monitor.maude
+
+omod DEADLINES is
+ inc SPAN-PROPS .
+ pr LTL-TIMED-TRACE-MONITOR * (sort MsgList to Trace, op nil : -> EventObjectList to noEvents) .
+
+ *** The handler has raised a transient exception
+ op failedOnce : -> Atom [ctor] .
+
+ var  Sp : Object .
+ var  M : Oid .
+ var  N : Nat .
+
+ eq failedOnce holds spanStart(M, Sp) = false .
+ eq failedOnce holds spanEnd(M, Sp) = attributeForKey("rele.outcome", Sp) == "failed" .
+
+ *** After a failure, the message is processed in at most N ms
+ op retriedWithin : Nat -> Formula .
+ eq retriedWithin(N) = [] (failedOnce -> within(nanos(N), processedOk)) .
+
+ *** Each start is followed by an end in at most N ms
+ op endsWithin : Nat -> Formula .
+ eq endsWithin(N) = [] (isSpanStart -> within(nanos(N), isSpanEnd)) .
+endom

@@ -1,0 +1,71 @@
+*** Deadlines on the spans of some runs of the timed model.
+***
+*** For each run and property: the start and the end of each span in ms, the
+*** verdict with the trace still open, and the one when nothing else happens.
+load deadlines.maude
+
+omod DEADLINES-TEST is
+ inc DEADLINES .
+
+ sorts Times Shown .
+
+ *** What the test shows
+ op [_,_] : Nat Nat -> Times [ctor] .
+ op noTimes : -> Times [ctor] .
+ op __ : Times Times -> Times [ctor assoc id: noTimes] .
+ op _open:_closed:_ : Times Verdict Verdict -> Shown [ctor] .
+
+ var  MC : ModelCheckResult .
+ vars F F' G : Formula .
+ var  Sys : System .
+ vars S M O : Oid .
+ var  TR : Trace .
+ vars B E : Nat .
+ var  I : MsgId .
+
+ *** A run in which F holds, and what the monitor says of G in its trace
+ op test : System Formula MsgId Oid Formula -> Shown .
+ eq test(Sys, F, I, S, G) = shown(trace(spanMonitor, I, S, changes(modelCheck(Sys, ~ F))), G) .
+
+ op shown : Trace Formula -> Shown .
+ eq shown(TR, G)
+  = times(TR) open: tverdict(trun(TR, tinit(G))) closed: tfinalize(trun(TR, tinit(G))) .
+
+ op times : Trace -> Times .
+ eq times(mt) = noTimes .
+ eq times(spanStart(M, < O : Span | >) ;; TR) = times(TR) .
+ eq times(spanEnd(M, < O : Span | startTimeUnixNano : B, endTimeUnixNano : E >) ;; TR)
+  = [B quo 1000000, E quo 1000000] times(TR) .
+
+ *** The scenario "one message after another": F happens and then F'
+ op _then_ : Formula Formula -> Formula .
+ eq F then F' = <> (F /\ <> F') .
+endom
+
+*** 1. The handler fails once with "a". The application that NACKs gets it again
+*** at once
+*** Expected: [5, 105] [106, 206] open: undecided closed: satisfied
+red test(smallNewApp(1, 0, nothing), log(client(0), failed(a)) then log(client(0), processed(a)),
+         'a, subscription(0), retriedWithin(10000)) .
+
+*** 2. The older one does not NACK, and keeps the message until max_lease_duration
+*** is over, an hour later
+*** Expected: [5, 105] [3610000, 3610100] open: violated closed: violated
+red test(small(1, 0, nothing), log(client(0), failed(a)) then log(client(0), processed(a)),
+         'a, subscription(0), retriedWithin(10000)) .
+
+*** 3. The exact time from the failure to the second end: 101 ms
+*** Expected: open: undecided closed: satisfied; and open: violated closed: violated
+red test(smallNewApp(1, 0, nothing), log(client(0), failed(a)) then log(client(0), processed(a)),
+         'a, subscription(0), retriedWithin(101)) .
+red test(smallNewApp(1, 0, nothing), log(client(0), failed(a)) then log(client(0), processed(a)),
+         'a, subscription(0), retriedWithin(100)) .
+
+*** 4. A handler of 70 s, longer than the ack deadline
+*** Expected: [5, 70005], with satisfied when closed; and violated twice
+red test(slow(0, nothing, 0, nil), <> handled(client(2), 'a), 'a, subscription(0), endsWithin(70000)) .
+red test(slow(0, nothing, 0, nil), <> handled(client(2), 'a), 'a, subscription(0), endsWithin(60000)) .
+
+*** 5. A worker is stopped and starts again: "a" is processed twice, 10 s apart
+*** Expected: [5, 105] [10005, 10105] open: undecided closed: satisfied
+red test(stopped(1), <> someDuplicate, 'a, subscription(0), endsWithin(100)) .
