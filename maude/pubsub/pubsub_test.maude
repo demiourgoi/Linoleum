@@ -128,7 +128,7 @@ mod TEST is
         topic0
         subscription0 subscription1
         HS
-        clients workers workerProcess(0, 0, never) } .
+        clients workers workerProcess(0, 0, noRestart) } .
 
  *** Full scenario: five messages covering every case
  op init : Nat -> System .
@@ -190,7 +190,7 @@ mod TEST is
 
  *** ...where the process is stopped once and nobody starts it again
  op stoppedForGood : -> System .
- eq stoppedForGood = withProcess(small(0), 1, 0, never) .
+ eq stoppedForGood = withProcess(small(0), 1, 0, noRestart) .
 
  *** ...with a handler slower than the grace period
  op slowStopped : -> System .

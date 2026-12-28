@@ -80,7 +80,7 @@ omod PUBSUB-DATA is
  sorts Interval Seed .
  sort MaybeTime .
  sort RetryPolicy .
- sort Cond .
+ sorts Cond HandlerCond .
  sorts Publication PubList .
  sort SubSet .
  sorts LeaseState Entry Backlog .
@@ -96,6 +96,7 @@ omod PUBSUB-DATA is
  subsorts PublisherId TopicName SubscriptionName ClientId WorkerId HandlerId ProcessId < Oid .
  subsort Nat < MaybeTime .
  subsort Filter < Cond .
+ subsort Cond < HandlerCond .
  subsort Publication < PubList .
  subsort SubscriptionName < SubSet .
  subsort Entry < Backlog .
@@ -134,10 +135,11 @@ omod PUBSUB-DATA is
  op retryPolicy : Nat Nat -> RetryPolicy [ctor] .
 
  *** Conditions over message attributes. Filters come from JSON-OPS;
- *** noFilter accepts everything, never accepts nothing and inherit is
- *** used by handlers to fall back to the global FILTER_SUBS_BY.
+ *** noFilter accepts everything and never accepts nothing. The filter of
+ *** a handler may also be inherit, to fall back to the global
+ *** FILTER_SUBS_BY; that is why it is a HandlerCond and not a Cond.
  op never : -> Cond [ctor] .
- op inherit : -> Cond [ctor] .
+ op inherit : -> HandlerCond [ctor] .
 
  *** rele.publish(topic, data, **attrs) at the given time
  op pub : TopicName Value Value Nat -> Publication [ctor] .
@@ -216,7 +218,7 @@ omod PUBSUB-DATA is
  op down : MaybeTime -> ProcessStatus [ctor] .
 
  *** How long it takes to start the process again, if it is started at all
- op never : -> RestartPolicy [ctor] .
+ op noRestart : -> RestartPolicy [ctor] .
 
  *** at most N times, to keep the state space finite when a message ends the
  *** process every time it is delivered
@@ -264,9 +266,9 @@ omod PUBSUB-DATA is
  eq holds(J, never) = false .
 
  *** effective(own, global): a handler filter overrides the global one
- op effective : Cond Cond -> Cond .
+ op effective : HandlerCond Cond -> Cond .
  eq effective(inherit, C') = C' .
- eq effective(C, C') = C [owise] .
+ eq effective(C, C') = C .
 
  *** Message as delivered by Pub/Sub; the messageId and the publishTime
  *** are assigned by the topic
@@ -294,7 +296,7 @@ omod PUBSUB-DATA is
  *************************
 
  op restartAt : RestartPolicy Nat Seed -> MaybeTime .
- eq restartAt(never, T, S) = noEvent .
+ eq restartAt(noRestart, T, S) = noEvent .
  eq restartAt(between(L, H), T, S) = T + sample(between(L, H), S) .
  eq restartAt(atMost(0, I), T, S) = noEvent .
  eq restartAt(atMost(s N, I), T, S) = T + sample(I, S) .
@@ -319,7 +321,7 @@ omod PUBSUB-SYNTAX is
  *** Relé @sub handler: client-side filter_by, the messages it considers
  *** incompatible (it raises UnrecoverableException on them) and how long
  *** it takes to run
- class Handler | subscription : SubscriptionName, filter : Cond,
+ class Handler | subscription : SubscriptionName, filter : HandlerCond,
                  incompatible : Cond, duration : Interval, log : Log .
 
  *** Subscriber client of a worker process (google-cloud-pubsub streaming
@@ -408,7 +410,8 @@ omod PUBSUB-SEMANTICS is
  var  W : WorkerId .
  var  DR : DropSet .
  var  PL : PubList .
- vars C G I : Cond .
+ vars G I BF : Cond .
+ var  C : HandlerCond .
  var  SS : SubSet .
  var  B : Backlog .
  var  O : Object .
@@ -456,8 +459,8 @@ omod PUBSUB-SEMANTICS is
   = < SN : Subscription | backlog : shorten(B, MID, N, T) > .
 
  eq toSub(SN, J)
-    < SN : Subscription | backendFilter : C, backlog : B >
-  = < SN : Subscription | backendFilter : C, backlog : admit(J, C, B) > .
+    < SN : Subscription | backendFilter : BF, backlog : B >
+  = < SN : Subscription | backendFilter : BF, backlog : admit(J, BF, B) > .
 
  op fanout : SubSet JSON -> Configuration .
  eq fanout(noSubs, J) = none .
@@ -465,7 +468,7 @@ omod PUBSUB-SEMANTICS is
 
  *** Messages filtered by the backend are acknowledged by Pub/Sub itself
  op admit : JSON Cond Backlog -> Backlog .
- eq admit(J, C, B) = if holds(J, C) then B [J, available, 0] else B fi .
+ eq admit(J, BF, B) = if holds(J, BF) then B [J, available, 0] else B fi .
 
  *** Ack of a delivery: only the current lease of that delivery is removed;
  *** acks that arrive after the lease expired are lost
@@ -488,7 +491,7 @@ omod PUBSUB-SEMANTICS is
  eq nacked(B, MID, N, T, RP) = B [owise] .
 
  *** Does Relé call the handler (decodable and accepted by the filter)?
- op callsHandler : JSON Cond Cond -> Bool .
+ op callsHandler : JSON HandlerCond Cond -> Bool .
  eq callsHandler(J, C, G) = data(J) =/= corrupt and data(J) =/= notUtf8
                               and holds(J, effective(C, G)) .
 

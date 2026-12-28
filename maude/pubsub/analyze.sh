@@ -43,13 +43,13 @@ umaudemc check $M 'slowStopped' 'aNotInterrupted' 2>/dev/null | head -1
 echo "== A kill loses no message if the process starts again (true)"
 umaudemc check $M 'killed(1)' '<> [] smallHandled'
 echo "== A message that is not UTF-8 ends the process (true)"
-umaudemc check $M 'poison(never)' '<> [] processDown'
+umaudemc check $M 'poison(noRestart)' '<> [] processDown'
 echo "== ...again and again if it is started again (false)"
 umaudemc check $M 'poisonOther(atMost(2, starting))' '[] ~ crashed(3)' 2>/dev/null | head -1
 echo "== ...the running handlers of the same subscription lose their acks (false)"
-umaudemc check $M 'poison(never)' '<> [] aDone' 2>/dev/null | head -1
+umaudemc check $M 'poison(noRestart)' '<> [] aDone' 2>/dev/null | head -1
 echo "== ...but not those of other subscriptions (true)"
-umaudemc check $M 'poisonOther(never)' '<> [] aDone'
+umaudemc check $M 'poisonOther(noRestart)' '<> [] aDone'
 echo "== Probability of a duplicate with the weights in the scenario"
 $PYTHON smc.py scheck $M 'smallSim(100, 0)' pubsub_dups.quatex --assign metadata -a 0.05 -d 0.02 -s 1
 echo "== Expected time to drain and probability of finishing within 2 s (no faults)"
