@@ -5,6 +5,7 @@ module with -RENEW at the end; "at once": with -AT-ONCE at the end, where a
 message comes to all its subscriptions at once.
 "not finished": more than 100 s ("renew", "rules" and "at once" with the minimum)
 or 200 s (minimum and maximum), or 4.7 GB.
+Five of those that do not finish do it with smaller scenarios: see the end.
 
 With the minimum delays the 80 checks finish. With minimum and maximum, 73 do. The
 verdict is the same with everything as rules and with the reduction in the 76 that
@@ -369,3 +370,89 @@ MINMAX small(0, 1, acks) states 33637 partial of 41860 edges 136459 reduced 1954
 MIN starting(5000, sigkill, 2) states 31349 complete edges 101935 reduced 926 violations 0 [] 44s
 MIN poisonOther(inf) states 26125 complete edges 62598 reduced 3953 violations 0 [] 35s
 MINMAX poisonOther(0) states 40318 partial of 43201 edges 122132 reduced 2540 violations 0 [] 90s
+
+== Smaller scenarios (smaller_scenarios.maude, analyze_smaller.sh), 2026-12-26
+Module SMALLER-MINMAX: minimum and maximum. In brackets, states explored and time.
+
+withoutRenewals(onlyRetention(600000, retryPolicy(10000, 600000)))  |=  [] ~ (leaseOver \/ processUsed)
+    true (1323745, 226 s)
+withoutRenewals(onlyRetention(600000, retryPolicy(10000, 600000)))  |=  <> [] drained(subscription(0))
+    true (1323745, 185 s)
+withoutRenewals(init0)  |=  <> [] handled0
+    true (507598, 110 s)
+withoutRenewals(init0)  |=  [] ~ (leaseOver \/ processUsed)
+    true (507598, 145 s)
+withoutRenewals(init0)  |=  [] ~ someDuplicate
+    true (507598, 119 s)
+withoutRenewals(init1)  |=  [] ~ (leaseOver \/ processUsed)
+    true (59611, 14 s)
+withoutRenewals(init1)  |=  <> [] handled1
+    true (59611, 14 s)
+withoutRenewals(init1)  |=  [] ~ someDuplicate
+    true (59611, 12 s)
+withoutRenewals(init1)  |=  [] backendFilterHides
+    true (59611, 14 s)
+within(9000, withoutRenewals(poisonAt(5, 655, 55)))  |=  <> (processDown /\ ~ timeUp)
+    true (67421, 12 s)
+within(9000, withoutRenewals(poisonAt(5, 55, 655)))  |=  <> (processDown /\ ~ timeUp)
+    true (220965, 45 s)
+within(9000, withoutRenewals(poisonAt(5, 55, 55)))  |=  <> (processDown /\ ~ timeUp)
+    true (367351, 70 s)
+within(9000, withoutRenewals(poisonAt(5, 655, 655)))  |=  <> (processDown /\ ~ timeUp)
+    true (349127, 63 s)
+within(9000, withoutRenewals(poisonAt(5, 100, 700)))  |=  <> (processDown /\ ~ timeUp)
+    true (218943, 35 s)
+within(9000, withoutRenewals(poisonAt(5, 700, 100)))  |=  <> (processDown /\ ~ timeUp)
+    true (67517, 11 s)
+within(9000, withoutRenewals(poisonAt(5, 100, 100)))  |=  <> (processDown /\ ~ timeUp)
+    true (358124, 69 s)
+within(9000, withoutRenewals(poisonAt(5, 700, 700)))  |=  <> (processDown /\ ~ timeUp)
+    true (349127, 64 s)
+within(9000, withoutRenewals(poisonAt(50, 55, 655)))  |=  <> (processDown /\ ~ timeUp)
+    true (221788, 45 s)
+within(9000, withoutRenewals(poisonAt(50, 655, 55)))  |=  <> (processDown /\ ~ timeUp)
+    true (67373, 12 s)
+within(9000, withoutRenewals(poisonAt(50, 55, 55)))  |=  <> (processDown /\ ~ timeUp)
+    true (356784, 73 s)
+within(9000, withoutRenewals(poisonAt(50, 100, 700)))  |=  <> (processDown /\ ~ timeUp)
+    true (220965, 46 s)
+within(9000, withoutRenewals(poisonAt(50, 655, 655)))  |=  <> (processDown /\ ~ timeUp)
+    true (349127, 71 s)
+within(9000, withoutRenewals(poisonAt(50, 100, 100)))  |=  <> (processDown /\ ~ timeUp)
+    true (367351, 62 s)
+within(9000, withoutRenewals(poisonAt(50, 700, 100)))  |=  <> (processDown /\ ~ timeUp)
+    true (67421, 12 s)
+within(9000, withoutRenewals(poisonAt(605, 55, 655)))  |=  <> (processDown /\ ~ timeUp)
+    true (192358, 40 s)
+within(9000, withoutRenewals(poisonAt(605, 55, 55)))  |=  <> (processDown /\ ~ timeUp)
+    true (256431, 50 s)
+within(9000, withoutRenewals(poisonAt(605, 655, 55)))  |=  <> (processDown /\ ~ timeUp)
+    true (70558, 14 s)
+within(9000, withoutRenewals(poisonAt(50, 700, 700)))  |=  <> (processDown /\ ~ timeUp)
+    true (349127, 68 s)
+within(9000, withoutRenewals(poisonAt(605, 100, 700)))  |=  <> (processDown /\ ~ timeUp)
+    true (205498, 47 s)
+within(9000, withoutRenewals(poisonAt(605, 100, 100)))  |=  <> (processDown /\ ~ timeUp)
+    true (263271, 58 s)
+within(9000, withoutRenewals(poisonAt(605, 655, 655)))  |=  <> (processDown /\ ~ timeUp)
+    true (367351, 70 s)
+within(9000, withoutRenewals(poisonAt(605, 700, 100)))  |=  <> (processDown /\ ~ timeUp)
+    true (68322, 12 s)
+within(9000, withoutRenewals(poisonAt(650, 55, 655)))  |=  <> (processDown /\ ~ timeUp)
+    true (178698, 31 s)
+within(9000, withoutRenewals(poisonAt(650, 55, 55)))  |=  <> (processDown /\ ~ timeUp)
+    true (249591, 47 s)
+within(9000, withoutRenewals(poisonAt(650, 655, 55)))  |=  <> (processDown /\ ~ timeUp)
+    true (71110, 14 s)
+within(9000, withoutRenewals(poisonAt(605, 700, 700)))  |=  <> (processDown /\ ~ timeUp)
+    true (358124, 59 s)
+within(9000, withoutRenewals(poisonAt(650, 100, 700)))  |=  <> (processDown /\ ~ timeUp)
+    true (192358, 35 s)
+within(9000, withoutRenewals(poisonAt(650, 700, 100)))  |=  <> (processDown /\ ~ timeUp)
+    true (70558, 10 s)
+within(9000, withoutRenewals(poisonAt(650, 100, 100)))  |=  <> (processDown /\ ~ timeUp)
+    true (256431, 50 s)
+within(9000, withoutRenewals(poisonAt(650, 655, 655)))  |=  <> (processDown /\ ~ timeUp)
+    true (356784, 74 s)
+within(9000, withoutRenewals(poisonAt(650, 700, 700)))  |=  <> (processDown /\ ~ timeUp)
+    true (367351, 69 s)

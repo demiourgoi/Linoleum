@@ -1,0 +1,107 @@
+load pubsub_timed_reduced.maude
+
+*** Smaller scenarios for the checks that do not finish with REDUCED-MINMAX. The
+*** rules, the equations and the delays are those of the model: only the initial
+*** state and the formulas change. See diagrams/smaller_scenarios.svg, and
+*** analyze_smaller.sh for the checks.
+omod SMALLER-SCENARIOS is
+ inc TIMED-FORMULAS .
+
+ *** A lease ends while the client has the message, or its ack or NACK is coming
+ op leaseOver : -> Prop [ctor] .
+
+ *** The process has done something
+ op processUsed : -> Prop [ctor] .
+
+ var  CF : Configuration .
+ var  ST : ProcessStatus .
+ vars T T' T'' N : Nat .
+ vars TS TS' : Timers .
+ vars B B' : Backlog .
+ vars X Y Z S : Oid .
+ var  TI : TimeInf .
+ var  OS : OidList .
+ vars P P' : NzNat .
+ var  VS : TimeSet .
+ var  PM : PubMsg .
+
+ eq { < S : Subscription | backlog : B [PM, leased(X), N] B', timers : TS [0 ; P ; delivery(PM)] >
+      < X : Client | timers : TS' [TI ; P' ; held(d(PM, N))] > CF } |= leaseOver = true .
+ eq { < S : Subscription | backlog : B [PM, leased(X), N] B', timers : TS [0 ; P ; delivery(PM)] >
+      dly(to Y from Z : ack(d(PM, N)), VS) CF } |= leaseOver = true .
+ eq { < S : Subscription | backlog : B [PM, leased(X), N] B', timers : TS [0 ; P ; delivery(PM)] >
+      dly(to Y from Z : nack(d(PM, N)), VS) CF } |= leaseOver = true .
+ ceq { < X : Process | status : ST, failed : OS > CF } |= processUsed = true if ST =/= up or OS =/= noOids .
+
+ *** The clients do not extend their leases now and then, only when a message
+ *** comes. Nothing visible changes if no lease ends by itself: [] ~ leaseOver.
+ *** It does not serve for the slow handler, nor if the process starts again
+ op withoutRenewals : System -> System .
+ eq withoutRenewals({ CF }) = { withoutRenewals(CF) } .
+
+ op withoutRenewals : Configuration -> Configuration .
+ eq withoutRenewals(< X : Client | timers : TS [TI ; P ; renewing] > CF)
+  = < X : Client | timers : TS [inf ; P ; renewing] > withoutRenewals(CF) .
+ eq withoutRenewals(CF) = CF [owise] .
+
+ *** init in two halves, one for each subscription. They only share the
+ *** publishers, which do not wait for any answer, and the process, which does
+ *** nothing: [] ~ processUsed
+ op initPublishers : -> Configuration .
+ eq initPublishers
+  = publ(0, pub(topic(0), a, 100) ; pub(topic(0), b, 100) ; pub(topic(0), e, 100))
+    publ(1, pub(topic(0), c, 100) ; pub(topic(0), d, 100)) .
+
+ op init0 : -> System .
+ eq init0
+  = { initPublishers top(0, subscription(0))
+      sub(0, open(0), noFilter, noRetryPolicy, noDeadLetter, inf)
+      cli(0, 0, 0, config0, 0, 2, set0(unrecoverableMiddleware))
+      proc(0, client(0), up, 0) netw(0, nothing) } .
+
+ op init1 : -> System .
+ eq init1
+  = { initPublishers top(0, subscription(1))
+      sub(1, open(1), "origin" = v("user"), retryPolicy(10000, 600000), noDeadLetter, inf)
+      cli(1, 1, 0, config1, 0, 1, set1(unrecoverableMiddleware))
+      proc(0, client(1), up, 0) netw(0, nothing) } .
+
+ *** The two halves of everythingHandled
+ op handled0 : -> Formula .
+ eq handled0 =
+      log(client(0), processed(a)) /\ log(client(0), unrecoverable(b)) /\
+      log(client(0), processed(c)) /\ log(client(0), undecodable(d)) /\
+      log(client(0), processed(e)) /\ drained(subscription(0)) .
+
+ op handled1 : -> Formula .
+ eq handled1 =
+      log(client(1), processed(c)) /\ log(client(1), undecodable(d)) /\
+      log(client(1), filtered(e)) /\ drained(subscription(1)) .
+
+ *** poison(0) when "a" comes to subscription(0) in the ms T, and "p" in the ms
+ *** T' to subscription(0) and T'' to subscription(1). The filter of
+ *** subscription(1) drops "a", so it is not sent there. "p" would come back to
+ *** subscription(1) 10 s after its NACK, or later; here it goes to a topic
+ *** without subscriptions instead. It is the same if the process ends before 9 s
+ op poisonAt : Nat Nat Nat -> System .
+ eq poisonAt(T, T', T'')
+  = { dly(to subscription(0) from topic(0) : publish(a), T)
+      dly(to subscription(0) from topic(0) : publish(p), T')
+      dly(to subscription(1) from topic(0) : publish(p), T'')
+      top(3, noOids)
+      sub(0, open(0), noFilter, noRetryPolicy, noDeadLetter, inf)
+      sub(1, open(1), "origin" = v("user"), noRetryPolicy, deadLetter(topic(3), 1, 1), inf)
+      cli(0, 0, 0, config0, 0, 2, set0(unrecoverableMiddleware))
+      cli(1, 1, 0, config1, 0, 1, set1(unrecoverableMiddleware))
+      proc(0, client(0) client(1), up, 0) netw(0, nothing) } .
+endom
+
+omod SMALLER-MIN is
+ inc SMALLER-SCENARIOS .
+ inc REDUCED-MIN .
+endom
+
+omod SMALLER-MINMAX is
+ inc SMALLER-SCENARIOS .
+ inc REDUCED-MINMAX .
+endom

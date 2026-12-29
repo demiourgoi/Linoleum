@@ -10,7 +10,7 @@
 <rect x="410" y="114" width="344" height="338" rx="10" fill="#f6f7f9" stroke="#b8bec8" stroke-width="1.2"/>
 <text x="426" y="140" font-size="17" font-weight="700" fill="#1f2937">pubsub/</text>
 <text x="426" y="159" font-size="13" fill="#4b5563">First model, with a global clock</text>
-<rect x="796" y="114" width="344" height="538" rx="10" fill="#f6f7f9" stroke="#b8bec8" stroke-width="1.2"/>
+<rect x="796" y="114" width="344" height="638" rx="10" fill="#f6f7f9" stroke="#b8bec8" stroke-width="1.2"/>
 <text x="812" y="140" font-size="17" font-weight="700" fill="#1f2937">pubsub_timed/</text>
 <text x="812" y="159" font-size="13" fill="#4b5563">Timed model, with a timer in each object</text>
 <rect x="1182" y="114" width="344" height="338" rx="10" fill="#f6f7f9" stroke="#b8bec8" stroke-width="1.2"/>
@@ -70,6 +70,10 @@
 <text x="830" y="591" font-size="14.5" font-weight="700" fill="#111827">coincidences.maude</text>
 <text x="830" y="609" font-size="12.8" fill="#374151">Scenarios with events in the same</text>
 <text x="830" y="625" font-size="12.8" fill="#374151">instant, to test the reduction</text>
+<rect x="820" y="670" width="296" height="66" rx="5" fill="#dff1df" stroke="#3c8a4a" stroke-width="1.5"/>
+<text x="830" y="691" font-size="14.5" font-weight="700" fill="#111827">smaller_scenarios.maude</text>
+<text x="830" y="709" font-size="12.8" fill="#374151">Smaller scenarios, for the checks that</text>
+<text x="830" y="725" font-size="12.8" fill="#374151">do not finish</text>
 <rect x="1206" y="170" width="296" height="66" rx="5" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/>
 <text x="1216" y="191" font-size="14.5" font-weight="700" fill="#111827">probabilistic_run.maude</text>
 <text x="1216" y="209" font-size="12.8" fill="#374151">Order, probabilities and distribution</text>
@@ -143,6 +147,7 @@
 <path d="M1206 203 L1116 203" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M1354.0 270 L1354.0 236" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M1354.0 370 L1354.0 336" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1116 703.0 L1128 703.0 L1128 520 L1116 520" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M730 607 L820 607" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M582.0 674 L582.0 640" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M434 807.0 L422 807.0 L422 607.0 L434 607.0" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
@@ -209,14 +214,14 @@
 <path d="M1325.0 1252 L1325.0 1264 L1559.0 1264 L1559.0 1286" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M399.0 1186 L399.0 1128 L382 1128 L382 219 L344 219" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
 <path d="M1325.0 1186 L1325.0 1128 L382 1128 L382 219 L344 219" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<rect x="796" y="714" width="344" height="232" rx="10" fill="none" stroke="#b8bec8" stroke-width="1.2"/>
-<text x="812" y="740" font-size="15" font-weight="700" fill="#1f2937">Legend</text>
-<rect x="812" y="756" width="30" height="18" rx="3" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/><text x="854" y="770" font-size="13" fill="#1f2937">System model: objects and rules</text>
-<rect x="812" y="784" width="30" height="18" rx="3" fill="#dff1df" stroke="#3c8a4a" stroke-width="1.5"/><text x="854" y="798" font-size="13" fill="#1f2937">Scenarios, properties and checks</text>
-<rect x="812" y="812" width="30" height="18" rx="3" fill="#fbe6cf" stroke="#c4751d" stroke-width="1.5"/><text x="854" y="826" font-size="13" fill="#1f2937">Runs commands when it is loaded</text>
-<rect x="812" y="840" width="30" height="18" rx="3" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/><text x="854" y="854" font-size="13" fill="#1f2937">Data, spans and monitors that the others use</text>
-<path d="M812 880 L844 880" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
-<text x="854" y="884" font-size="13" fill="#1f2937">The first file loads the second one</text>
-<text x="812" y="908" font-size="13" fill="#1f2937">Not drawn: the files that come with Maude</text>
-<text x="812" y="925" font-size="13" fill="#1f2937">(model-checker.maude and file.maude).</text>
+<rect x="796" y="804" width="344" height="232" rx="10" fill="none" stroke="#b8bec8" stroke-width="1.2"/>
+<text x="812" y="830" font-size="15" font-weight="700" fill="#1f2937">Legend</text>
+<rect x="812" y="846" width="30" height="18" rx="3" fill="#dbe9f8" stroke="#2f6fae" stroke-width="1.5"/><text x="854" y="860" font-size="13" fill="#1f2937">System model: objects and rules</text>
+<rect x="812" y="874" width="30" height="18" rx="3" fill="#dff1df" stroke="#3c8a4a" stroke-width="1.5"/><text x="854" y="888" font-size="13" fill="#1f2937">Scenarios, properties and checks</text>
+<rect x="812" y="902" width="30" height="18" rx="3" fill="#fbe6cf" stroke="#c4751d" stroke-width="1.5"/><text x="854" y="916" font-size="13" fill="#1f2937">Runs commands when it is loaded</text>
+<rect x="812" y="930" width="30" height="18" rx="3" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/><text x="854" y="944" font-size="13" fill="#1f2937">Data, spans and monitors that the others use</text>
+<path d="M812 970 L844 970" fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="854" y="974" font-size="13" fill="#1f2937">The first file loads the second one</text>
+<text x="812" y="998" font-size="13" fill="#1f2937">Not drawn: the files that come with Maude</text>
+<text x="812" y="1015" font-size="13" fill="#1f2937">(model-checker.maude and file.maude).</text>
 </svg>
