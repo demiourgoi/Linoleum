@@ -1,0 +1,69 @@
+*** The properties of mercadona.maude, with the expected verdicts. MIN: the
+*** shortest delays; MINMAX: each one the shortest or the longest.
+load mercadona.maude
+
+*** 6. The same message never runs twice at the same time
+*** Without faults, two workers never run "a" at the same time.
+*** Expected: true
+red in MERCADONA-MIN : modelCheck(twoWorkers(0, 0, nil), neverInParallel(subscription(0), 'a)) .
+red in MERCADONA-MIN : modelCheck(slowAndFast(70000, nil), neverInParallel(subscription(0), 'a)) .
+*** A SIGTERM, with handlers shorter than the extension of the leases.
+*** Expected: true, with both sets of delays
+red in MERCADONA-MIN : modelCheck(twoWorkers(0, 0, to process(0) from system : sigterm), neverInParallel(subscription(0), 'a)) .
+red in MERCADONA-MINMAX : modelCheck(twoWorkers(0, 0, to process(0) from system : sigterm), neverInParallel(subscription(0), 'a)) .
+*** A SIGTERM while the slow handler runs: the client stops extending the
+*** lease, Pub/Sub gives "a" to the other worker, and the old one goes on with
+*** it during the grace period, of 30 s or of 70 s.
+*** Expected: false, with both sets of delays
+red in MERCADONA-MIN : modelCheck(slowAndFast(30000, to process(0) from system : sigterm), neverInParallel(subscription(0), 'a)) .
+red in MERCADONA-MIN : modelCheck(slowAndFast(70000, to process(0) from system : sigterm), neverInParallel(subscription(0), 'a)) .
+red in MERCADONA-MINMAX : modelCheck(slowAndFast(70000, to process(0) from system : sigterm), neverInParallel(subscription(0), 'a)) .
+*** A SIGKILL ends the slow handler at once.
+*** Expected: true, with both sets of delays
+red in MERCADONA-MIN : modelCheck(slowAndFast(70000, to process(0) from system : sigkill), neverInParallel(subscription(0), 'a)) .
+red in MERCADONA-MINMAX : modelCheck(slowAndFast(70000, to process(0) from system : sigkill), neverInParallel(subscription(0), 'a)) .
+
+*** 1. A message that always fails ends up in the dead letter topic, after
+*** 5 deliveries
+*** Newer application, which NACKs it, without retry policy: always, and in
+*** 1766 ms at most; in some runs in 565 ms.
+*** Expected: true, true, false, false, true
+red in MERCADONA-MIN : modelCheck(alwaysFails(nackOn(unrecoverable), 5, 5, noRetryPolicy), <> inDeadLetter) .
+red in MERCADONA-MIN : modelCheck(within(1766, alwaysFails(nackOn(unrecoverable), 5, 5, noRetryPolicy)), inTime(inDeadLetter)) .
+red in MERCADONA-MIN : modelCheck(within(1765, alwaysFails(nackOn(unrecoverable), 5, 5, noRetryPolicy)), inTime(inDeadLetter)) .
+red in MERCADONA-MIN : modelCheck(within(565, alwaysFails(nackOn(unrecoverable), 5, 5, noRetryPolicy)), [] ~ (inDeadLetter /\ ~ timeUp)) .
+red in MERCADONA-MIN : modelCheck(within(564, alwaysFails(nackOn(unrecoverable), 5, 5, noRetryPolicy)), [] ~ (inDeadLetter /\ ~ timeUp)) .
+*** The same with the retry policy of 10 s to 600 s: in 2401809 ms at most,
+*** about 40 min, four backoffs of 600 s; in some runs in 40902 ms, four of 10 s.
+*** Expected: true, true, false, false, true
+red in MERCADONA-MIN : modelCheck(alwaysFails(nackOn(unrecoverable), 5, 5, retryPolicy(10000, 600000)), <> inDeadLetter) .
+red in MERCADONA-MIN : modelCheck(within(2401809, alwaysFails(nackOn(unrecoverable), 5, 5, retryPolicy(10000, 600000))), inTime(inDeadLetter)) .
+red in MERCADONA-MIN : modelCheck(within(2401443, alwaysFails(nackOn(unrecoverable), 5, 5, retryPolicy(10000, 600000))), inTime(inDeadLetter)) .
+red in MERCADONA-MIN : modelCheck(within(40902, alwaysFails(nackOn(unrecoverable), 5, 5, retryPolicy(10000, 600000))), [] ~ (inDeadLetter /\ ~ timeUp)) .
+red in MERCADONA-MIN : modelCheck(within(40536, alwaysFails(nackOn(unrecoverable), 5, 5, retryPolicy(10000, 600000))), [] ~ (inDeadLetter /\ ~ timeUp)) .
+*** Older application, which does not NACK: each delivery waits for
+*** max_lease_duration. In 20423644 ms at most, about 5 h 40 min; in some
+*** runs in 18082824 ms, about 5 h.
+*** Expected: true, true, false, false, true
+red in MERCADONA-MIN : modelCheck(alwaysFails(noMiddleware, 5, 5, retryPolicy(10000, 600000)), <> inDeadLetter) .
+red in MERCADONA-MIN : modelCheck(within(20423644, alwaysFails(noMiddleware, 5, 5, retryPolicy(10000, 600000))), inTime(inDeadLetter)) .
+red in MERCADONA-MIN : modelCheck(within(20420531, alwaysFails(noMiddleware, 5, 5, retryPolicy(10000, 600000))), inTime(inDeadLetter)) .
+red in MERCADONA-MIN : modelCheck(within(18082824, alwaysFails(noMiddleware, 5, 5, retryPolicy(10000, 600000))), [] ~ (inDeadLetter /\ ~ timeUp)) .
+red in MERCADONA-MIN : modelCheck(within(18079711, alwaysFails(noMiddleware, 5, 5, retryPolicy(10000, 600000))), [] ~ (inDeadLetter /\ ~ timeUp)) .
+*** With both sets of delays it also ends up there.
+*** Expected: true
+red in MERCADONA-MINMAX : modelCheck(alwaysFails(nackOn(unrecoverable), 5, 5, retryPolicy(10000, 600000)), <> inDeadLetter) .
+
+*** 8. Several subscriptions and several workers
+*** Each subscription has its copy: a lost ack can make one of them process
+*** "c" again, never both.
+*** Expected: false, true
+red in MERCADONA-MIN : modelCheck(small(0, 1, acks), [] ~ log(client(1), processedAgain(c))) .
+red in MERCADONA-MIN : modelCheck(small(0, 1, acks), [] ~ (log(client(0), processedAgain(c)) /\ log(client(1), processedAgain(c)))) .
+*** Two workers of one subscription: without faults only one of them
+*** processes "a"; with a lost ack, the other one may process it again.
+*** Expected: true, false, false, true
+red in MERCADONA-MIN : modelCheck(twoWorkersLossy(0, nothing), [] ~ byBothWorkers(a)) .
+red in MERCADONA-MIN : modelCheck(twoWorkersLossy(1, acks), [] ~ byBothWorkers(a)) .
+red in MERCADONA-MINMAX : modelCheck(twoWorkersLossy(1, acks), [] ~ byBothWorkers(a)) .
+red in MERCADONA-MIN : modelCheck(twoWorkersLossy(1, acks), <> [] workersDone) .

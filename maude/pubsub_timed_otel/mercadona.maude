@@ -1,0 +1,102 @@
+*** Properties that Mercadona asked about, on the states of the timed model,
+*** without spans. The numbers are those of their list:
+***  6. The same message never runs at the same time in two clients, or twice
+***     in one, because their handlers take locks.
+***  1. A message that always fails ends up in the dead letter topic, and in
+***     how long.
+***  8. Several subscriptions of one topic, and several workers of one
+***     subscription: who gets each message, and what a duplicate does.
+*** Nothing here changes the model: only new atoms and scenarios.
+load ../pubsub_timed/pubsub_timed_reduced.maude
+
+omod MERCADONA is
+ inc TIMED-FORMULAS .
+
+ vars X Y S : Oid .
+ vars I : MsgId .
+ vars V V' A A' : Value .
+ vars N N' G J K : Nat .
+ vars RU RU' : Deliveries .
+ var  C : Configuration .
+ var  CF : Configuration .
+ var  QI : Qid .
+ var  RP : RetryPolicy .
+ var  CH : Chain .
+ var  ML : MsgList .
+ var  LK : LossKinds .
+ var  ST : ProcessStatus .
+ var  RS : TimeInf .
+ var  OS : OidList .
+
+ *** 6. A delivery of the message is running in two clients of S at the same
+ *** time, or twice in the same one
+ op runningTwice : Oid Qid -> Prop [ctor] .
+ ceq { < X : Client | subscription : S, running : d(m(I, V, A), N) & RU >
+       < Y : Client | subscription : S, running : d(m(I, V', A'), N') & RU' > C }
+     |= runningTwice(S, QI) = true
+  if nameOf(I) = QI .
+ ceq { < X : Client | subscription : S, running : d(m(I, V, A), N) & d(m(I, V', A'), N') & RU > C }
+     |= runningTwice(S, QI) = true
+  if nameOf(I) = QI .
+
+ op neverInParallel : Oid Qid -> Formula .
+ eq neverInParallel(S, QI) = [] ~ runningTwice(S, QI) .
+
+ *** A process with a grace period of G ms (Mercadona: about 70 s)
+ op withGrace : Nat Object -> Object .
+ eq withGrace(G, < X : Process | >) = < X : Process | gracePeriod : G, timers : [inf ; G ; grace] > .
+
+ *** 6. Two workers of subscription(0): process(0) with the slow client 2,
+ *** whose handler takes 70 s, longer than the extension of the leases, and
+ *** process(1) with client 3, of 100 ms. process(0) gets the signals ML, as
+ *** in a rolling update, where the new pod is already up when the old one is
+ *** stopped
+ op slowAndFast : Nat MsgList -> System .
+ eq slowAndFast(G, ML)
+  = { publ(0, pub(topic(0), a, 50)) top(0, subscription(0))
+      sub(0, open(2) open(3), noFilter, noRetryPolicy, noDeadLetter, inf)
+      cli(2, 0, 0, config0, 0, 1, set0(nackOn(transient)))
+      cli(3, 0, 1, config0, 0, 1, set0(nackOn(transient)))
+      withGrace(G, proc(0, client(2), up, 0)) proc(1, client(3), up, 0) netw(0, nothing)
+      [ML] } .
+
+ *** 1. "b" always raises UnrecoverableException, and the subscription has a
+ *** dead letter topic after J to K deliveries (Mercadona: 5). CH says what the
+ *** application does with the exception: nackOn(unrecoverable), a newer one,
+ *** NACKs it; noMiddleware, an older one, does not, and the message waits
+ *** for max_lease_duration (1 h) in every delivery
+ op alwaysFails : Chain Nat Nat RetryPolicy -> System .
+ eq alwaysFails(CH, J, K, RP)
+  = { publ(0, pub(topic(0), b, 50)) top(0, subscription(0)) top(3, subscription(2))
+      sub(0, open(0), noFilter, RP, deadLetter(topic(3), J, K), inf)
+      sub(2, open(4), noFilter, noRetryPolicy, noDeadLetter, inf)
+      cli(0, 0, 0, config0, 0, 2, set0(CH))
+      cli(4, 2, 0, config(topic(3), noFilter, noRetryPolicy), 0, 1,
+          settings(inherit, noFilter, never, noMiddleware))
+      proc(0, client(0) client(4), up, 0) netw(0, nothing) } .
+
+ *** 1. The message is in the dead letter topic and the subscription that
+ *** reads it has processed it
+ op inDeadLetter : -> Formula .
+ eq inDeadLetter = handled(client(4), 'b) .
+
+ *** 8. twoWorkers, with N losses of the kinds LK in the network
+ op twoWorkersLossy : Nat LossKinds -> System .
+ eq twoWorkersLossy(N, LK)
+  = { publ(0, smallPubs) top(0, subscription(0))
+      sub(0, open(0) open(3), noFilter, noRetryPolicy, noDeadLetter, inf)
+      cli(0, 0, 0, config0, 0, 1, set0(nackOn(transient)))
+      cli(3, 0, 1, config0, 0, 1, set0(nackOn(transient)))
+      proc(0, client(0), up, 0) proc(1, client(3), up, 0) netw(N, LK) } .
+endom
+
+*** The two sets of delays of the model: the shortest ones, and the shortest
+*** or the longest ones
+omod MERCADONA-MIN is
+ inc REDUCED-MIN .
+ inc MERCADONA .
+endom
+omod MERCADONA-MINMAX is
+ inc REDUCED-MINMAX .
+ inc MERCADONA .
+endom
